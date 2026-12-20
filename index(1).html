@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outsole Status Tracker</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#1c2733;--mut:#6b7a8a;--line:#e1e6ec;--pri:#1f4e79;--pri2:#2e75b6;--ok:#1e8e4e;--okbg:#dff3e6;--warn:#a96a00;--warnbg:#fff1cf;--bad:#b3261e;--badbg:#fde3e1}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--pri);color:#fff;padding:10px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
+header .sp{flex:1}
+.badge{font-size:12px;padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.18)}
+nav{background:#fff;border-bottom:1px solid var(--line);padding:0 14px;display:flex;gap:2px;overflow-x:auto;position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:12px 14px;font:inherit;color:var(--mut);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:var(--pri);border-color:var(--pri2);font-weight:600}
+main{padding:18px 20px;max-width:1500px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 4px}
+.card p.hint{margin:0 0 12px;color:var(--mut)}
+.btn{border:1px solid var(--pri2);background:var(--pri2);color:#fff;padding:7px 14px;border-radius:7px;font:inherit;cursor:pointer}
+.btn:hover{filter:brightness(1.07)}
+.btn.sec{background:#fff;color:var(--pri2)}
+.btn.red{background:#fff;color:var(--bad);border-color:#e5a8a4}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,select,textarea{font:inherit;padding:6px 9px;border:1px solid #c9d2dc;border-radius:7px;background:#fff;color:var(--ink)}
+input[type=file]{padding:5px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.chips{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.chip{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 16px;min-width:120px;cursor:pointer}
+.chip b{display:block;font-size:22px}
+.chip.on{border-color:var(--pri2);box-shadow:0 0 0 2px #cfe2f5}
+table{border-collapse:collapse;width:100%}
+th,td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{background:#f0f3f7;font-weight:600;font-size:12px;color:#44566a;position:sticky;top:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.ord{cursor:pointer}
+tr.ord:hover td{background:#f7fafd}
+.st{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.st.s-Received{background:var(--okbg);color:var(--ok)}.st.s-Partial{background:var(--warnbg);color:var(--warn)}.st.s-NotReceived{background:var(--badbg);color:var(--bad)}
+.neg{color:var(--bad)}.pos{color:var(--ok)}
+.scroll{overflow-x:auto}
+.grid{font-size:12.5px;width:auto;min-width:100%}
+.grid td,.grid th{padding:3px 7px;text-align:right;border:1px solid var(--line)}
+.grid td.l,.grid th.l{text-align:left;white-space:nowrap}
+.grid tr.h td{background:#ddebf7;font-weight:600}
+.grid tr.sep td{border-top:2px solid #9fb6cc}
+.detail{background:#fafcfe;padding:10px 14px}
+.muted{color:var(--mut)}
+.note{background:#eef5fc;border:1px solid #cfe2f5;border-radius:8px;padding:8px 12px;margin:8px 0;color:#26435f}
+.note.w{background:var(--warnbg);border-color:#f0d58a;color:#6e4700}
+.note.e{background:var(--badbg);border-color:#f0b4b0;color:#7d1a14}
+.note.ok{background:var(--okbg);border-color:#a9dcbb;color:#14653a}
+.tag{font-size:11px;background:var(--warnbg);color:var(--warn);padding:1px 7px;border-radius:99px;margin-left:4px}
+.modal{position:fixed;inset:0;background:rgba(15,25,35,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.modal .box{background:#fff;border-radius:12px;padding:18px 20px;max-width:900px;width:100%;max-height:90vh;overflow:auto}
+.sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px;margin-top:8px}
+.sizes label{font-size:11px;color:var(--mut);display:block}
+.sizes input{width:100%;padding:4px 6px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1c2733;color:#fff;padding:10px 18px;border-radius:9px;z-index:99;display:none;max-width:90vw}
+.login{max-width:360px;margin:70px auto}
+.login input{width:100%;margin:6px 0}
+code,pre{background:#f0f3f7;border-radius:6px;font-size:12px}
+pre{padding:10px;overflow:auto}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Outsole Status Tracker</h1>
+  <span class="badge" id="mode"></span>
+  <span class="sp"></span>
+  <span id="who" class="badge hide"></span>
+  <button class="btn sec sm hide" id="signout">Sign out</button>
+</header>
+<nav id="nav"></nav>
+<main id="main"><div class="card">Loading...</div></main>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+/* Outsole Status Tracker - core logic (no UI, no Firebase).
+   Works in the browser (window.Core) and in Node (require). */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Core = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* ---------- sizes ---------- */
+  const SIZES = [];
+  for (let n = 5; n <= 16; n++) { SIZES.push(String(n)); if (n < 16) SIZES.push(n + 'H'); }
+  const ITEMS = ['IMEVA', 'Rubber'];
+
+  function sizeKey(v) {
+    if (typeof v === 'number') {
+      if (Number.isInteger(v)) return SIZES.includes(String(v)) ? String(v) : null;
+      if ((v * 2) % 2 === 1) { const k = Math.floor(v) + 'H'; return SIZES.includes(k) ? k : null; }
+      return null;
+    }
+    if (typeof v === 'string') {
+      const t = v.trim().toUpperCase();
+      if (/^\d+H$/.test(t)) return SIZES.includes(t) ? t : null;
+      if (/^\d+(\.5)?$/.test(t)) return sizeKey(Number(t));
+    }
+    return null;
+  }
+
+  /* ---------- small helpers ---------- */
+  const norm = s => String(s == null ? '' : s).toLowerCase().replace(/[\s_\-.:]+/g, '');
+  const str = v => (v == null ? '' : String(v).trim());
+  const iso = (y, m, d) => y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+
+  function parseDate(cell, XLSX) {
+    if (cell == null) return null;
+    let v = cell && typeof cell === 'object' && 'v' in cell ? cell.v : cell;
+    const t = cell && typeof cell === 'object' ? cell.t : null;
+    if (v instanceof Date) return iso(v.getFullYear(), v.getMonth() + 1, v.getDate());
+    if (typeof v === 'number' && v > 20000 && v < 80000 && XLSX) {
+      const p = XLSX.SSF.parse_date_code(v);
+      if (p) return iso(p.y, p.m, p.d);
+    }
+    if (typeof v === 'string' || t === 's') {
+      const s = String(v).trim();
+      let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+      if (m) return iso(+m[1], +m[2], +m[3]);
+      m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/);
+      if (m) { let y = +m[3]; if (y < 100) y += 2000; return iso(y, +m[2], +m[1]); }
+    }
+    return null;
+  }
+
+  function cellAt(ws, r, c, XLSX) { return ws[XLSX.utils.encode_cell({ r, c })]; }
+  function numCell(cell) {
+    if (!cell) return 0;
+    if (typeof cell.v === 'number') return cell.v;
+    if (typeof cell.v === 'string' && /^-?\d+(\.\d+)?$/.test(cell.v.trim())) return Number(cell.v.trim());
+    return 0;
+  }
+  function sheetRange(ws, XLSX) { return ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null; }
+
+  const sumMap = m => Object.values(m || {}).reduce((a, b) => a + (b || 0), 0);
+
+  /* ---------- 1) old status workbook  ->  orders ---------- */
+  function parseStatusWorkbook(XLSX, wb) {
+    const hidden = {};
+    ((wb.Workbook && wb.Workbook.Sheets) || []).forEach(s => { hidden[s.name] = s.Hidden; });
+    let name = wb.SheetNames.find(n => !hidden[n] && sheetHasOrderQty(wb.Sheets[n], XLSX)) ||
+               wb.SheetNames.find(n => sheetHasOrderQty(wb.Sheets[n], XLSX));
+    if (!name) throw new Error('Status file e "Order Qty" row paoa jay nai.');
+    const ws = wb.Sheets[name], rg = sheetRange(ws, XLSX);
+    // header
+    const sizeCols = {}; let remarksCol = null;
+    for (let c = 0; c <= rg.e.c; c++) {
+      const h = cellAt(ws, 0, c, XLSX);
+      if (!h) continue;
+      const k = sizeKey(h.v);
+      if (c >= 9 && k) sizeCols[c] = k;
+      if (norm(h.v) === 'remarks') remarksCol = c;
+    }
+    const heads = [];
+    for (let r = 1; r <= rg.e.r; r++) if (norm(str(cellAt(ws, r, 6, XLSX) && cellAt(ws, r, 6, XLSX).v)) === 'orderqty') heads.push(r);
+    const orders = [];
+    heads.forEach((r, i) => {
+      const end = i + 1 < heads.length ? heads[i + 1] - 1 : rg.e.r;
+      const g = c => cellAt(ws, r, c, XLSX);
+      const readSizes = row => { const o = {}; for (const c in sizeCols) { const q = numCell(cellAt(ws, row, +c, XLSX)); if (q > 0) o[sizeCols[c]] = q; } return o; };
+      const o = {
+        article: str(g(2) && g(2).v).toUpperCase(), orderNo: str(g(3) && g(3).v),
+        shoeQty: numCell(g(4)), exFactory: parseDate(g(5), XLSX), sizes: readSizes(r), old: {}
+      };
+      let item = null;
+      for (let rr = r + 1; rr <= end; rr++) {
+        const hv = str(cellAt(ws, rr, 7, XLSX) && cellAt(ws, rr, 7, XLSX).v);
+        if (hv) item = norm(hv) === 'imeva' ? 'IMEVA' : norm(hv) === 'rubber' ? 'Rubber' : hv;
+        const t = norm(cellAt(ws, rr, 8, XLSX) && cellAt(ws, rr, 8, XLSX).v);
+        if (!item) continue;
+        o.old[item] = o.old[item] || { ch: {}, ph: {}, remarks: '' };
+        if (t.startsWith('challan')) {
+          o.old[item].ch = readSizes(rr);
+          if (remarksCol != null) o.old[item].remarks = str(cellAt(ws, rr, remarksCol, XLSX) && cellAt(ws, rr, remarksCol, XLSX).v);
+        } else if (t.startsWith('physical')) o.old[item].ph = readSizes(rr);
+      }
+      orders.push(o);
+    });
+    return { sheet: name, orders };
+  }
+  function sheetHasOrderQty(ws, XLSX) {
+    const rg = sheetRange(ws, XLSX); if (!rg) return false;
+    for (let r = 1; r <= Math.min(rg.e.r, 40); r++) {
+      const c = cellAt(ws, r, 6, XLSX);
+      if (c && norm(c.v) === 'orderqty') return true;
+    }
+    return false;
+  }
+
+  /* ---------- 2) order template ---------- */
+  async function buildTemplate(ExcelJS) {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Orders', { views: [{ state: 'frozen', xSplit: 4, ySplit: 1 }] });
+    const head = ['Article No', 'Order No', 'Shoe Order Qty', 'Ex-Factory'].concat(SIZES);
+    ws.addRow(head);
+    ws.getRow(1).eachCell(c => {
+      c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E79' } };
+      c.alignment = { horizontal: 'center' };
+      c.border = { bottom: { style: 'thin' } };
+    });
+    [14, 14, 16, 14].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+    for (let i = 5; i <= head.length; i++) ws.getColumn(i).width = 6.5;
+    ws.getColumn(2).numFmt = '@'; ws.getColumn(1).numFmt = '@';
+    ws.getColumn(4).numFmt = 'dd-mmm-yyyy';
+    const ex = wb.addWorksheet('Example');
+    ex.addRow(head);
+    ex.addRow(['200454', '7833085', 15000, new Date(Date.UTC(2026, 11, 15))].concat(SIZES.map(s => ({ '7': 386, '8': 1169, '9': 1849, '10': 2204 }[s] || null))));
+    ex.getRow(1).font = { bold: true };
+    ex.getColumn(4).numFmt = 'dd-mmm-yyyy'; ex.getColumn(4).width = 14;
+    ex.addRow([]);
+    ex.addRow(['Note: size wise qty ja dibe, ota-i sorasori Order Qty hishebe boshbe (kono % add hobe na). Half size = 7H, 8H ... Shoe Order Qty faka rakhle size qty er total dhora hobe.']);
+    return wb;
+  }
+
+  function parseTemplateWorkbook(XLSX, wb) {
+    const name = wb.SheetNames.find(n => norm(n) === 'orders') || wb.SheetNames[0];
+    const ws = wb.Sheets[name], rg = sheetRange(ws, XLSX);
+    if (!rg) throw new Error('Template khali.');
+    let hr = -1; const col = { sizes: {} };
+    for (let r = 0; r <= Math.min(rg.e.r, 10) && hr < 0; r++) {
+      let hasA = false, hasO = false;
+      for (let c = 0; c <= rg.e.c; c++) {
+        const n = norm(cellAt(ws, r, c, XLSX) && cellAt(ws, r, c, XLSX).v);
+        if (n.startsWith('article')) hasA = true;
+        if (n.startsWith('orderno') || n === 'po' || n === 'pono') hasO = true;
+      }
+      if (hasA && hasO) hr = r;
+    }
+    if (hr < 0) throw new Error('Header paoa jay nai. "Article No" ar "Order No" column lagbe.');
+    for (let c = 0; c <= rg.e.c; c++) {
+      const h = cellAt(ws, hr, c, XLSX); if (!h) continue;
+      const n = norm(h.v);
+      if (n.startsWith('article')) col.article = c;
+      else if (n.startsWith('orderno') || n === 'po' || n === 'pono') col.order = c;
+      else if (n.includes('shoe') && n.includes('qty') || n === 'qty' || n === 'orderqty') col.shoe = c;
+      else if (n.includes('exfactory') || n === 'exfty' || n === 'shipmentdate') col.ex = c;
+      else { const k = sizeKey(h.v); if (k) col.sizes[c] = k; }
+    }
+    if (col.ex == null) throw new Error('"Ex-Factory" column paoa jay nai.');
+    const rows = [], errors = [];
+    for (let r = hr + 1; r <= rg.e.r; r++) {
+      const art = str(cellAt(ws, r, col.article, XLSX) && cellAt(ws, r, col.article, XLSX).v).toUpperCase();
+      const ord = str(cellAt(ws, r, col.order, XLSX) && cellAt(ws, r, col.order, XLSX).v);
+      const sizes = {};
+      for (const c in col.sizes) { const q = numCell(cellAt(ws, r, +c, XLSX)); if (q > 0) sizes[col.sizes[c]] = q; }
+      if (!art && !ord && !Object.keys(sizes).length) continue;
+      const first = cellAt(ws, r, 0, XLSX);
+      if (first && typeof first.v === 'string' && /^note/i.test(first.v.trim())) continue;
+      const ex = parseDate(cellAt(ws, r, col.ex, XLSX), XLSX);
+      const problems = [];
+      if (!art) problems.push('Article No nai');
+      if (!ord) problems.push('Order No nai');
+      if (!ex) problems.push('Ex-Factory date bujha jay nai');
+      if (!Object.keys(sizes).length) problems.push('Size wise qty nai');
+      const total = sumMap(sizes);
+      const shoe = col.shoe != null ? numCell(cellAt(ws, r, col.shoe, XLSX)) : 0;
+      const row = { row: r + 1, article: art, orderNo: ord, exFactory: ex, sizes, shoeQty: shoe > 0 ? shoe : total };
+      if (problems.length) errors.push({ row: r + 1, problems, article: art, orderNo: ord });
+      else rows.push(row);
+    }
+    return { sheet: name, rows, errors };
+  }
+
+  /* Decide what each template row needs: new / ask (same Order No + same Ex-Factory) */
+  function planNewOrders(rows, existing) {
+    return rows.map(r => {
+      const same = existing.filter(o => o.orderNo === r.orderNo);
+      const sameDate = same.filter(o => o.exFactory === r.exFactory);
+      return { row: r, sameOrderNo: same, clash: sameDate, needsAsk: sameDate.length > 0, decision: sameDate.length ? null : 'new' };
+    });
+  }
+
+  /* ---------- 3) receive report (2nd file) ---------- */
+  function classifySheet(name) {
+    const m = String(name).trim().match(/^(midsole|rubber|outsole)\b/i);
+    if (!m) return null;
+    const item = m[1].toLowerCase() === 'midsole' ? 'IMEVA' : 'Rubber';
+    const articles = [];
+    const re = /(?<![\dA-Za-z])(\d{5,6})(W?)(?![\dA-Za-z])/gi;
+    let x; while ((x = re.exec(name))) articles.push(x[1] + x[2].toUpperCase());
+    return articles.length ? { item, articles: [...new Set(articles)] } : null;
+  }
+
+  function parseReceiveWorkbook(XLSX, wb, opts) {
+    opts = opts || {};
+    const from = opts.from || '0000-00-00', to = opts.to || '9999-99-99';
+    const lines = [], sheets = [], warnings = [], articleItems = {};
+    wb.SheetNames.forEach(name => {
+      const cls = classifySheet(name);
+      if (!cls) return;
+      const ws = wb.Sheets[name], rg = sheetRange(ws, XLSX);
+      cls.articles.forEach(a => { (articleItems[a] = articleItems[a] || new Set()).add(cls.item); });
+      sheets.push({ name, item: cls.item, articles: cls.articles });
+      if (!rg) return;
+      // header row
+      let hr = -1;
+      for (let r = 0; r <= Math.min(rg.e.r, 5); r++) {
+        const c0 = cellAt(ws, r, 0, XLSX);
+        if (c0 && norm(c0.v) === 'adate') { hr = r; break; }
+      }
+      if (hr < 0) { warnings.push(name + ': header (A.Date) paoa jay nai, sheet skip.'); return; }
+      const sizeCols = {}; let ctnCol = null, poCol = null, remCol = null;
+      for (let c = 4; c <= rg.e.c; c++) {
+        const h = cellAt(ws, hr, c, XLSX); if (!h) continue;
+        const k = sizeKey(h.v);
+        if (k && typeof h.v === 'number') sizeCols[c] = k;
+        const n = norm(h.v);
+        if (n === 'ctn') ctnCol = c; else if (n === 'pono') poCol = c; else if (n === 'remarks') remCol = c;
+      }
+      const heads = [];
+      for (let r = hr + 1; r <= rg.e.r; r++) {
+        const d = cellAt(ws, r, 3, XLSX);
+        if (d && norm(d.v).startsWith('totalinvoiceqty')) heads.push(r);
+      }
+      heads.forEach((r, i) => {
+        const end = i + 1 < heads.length ? heads[i + 1] - 1 : rg.e.r;
+        const adate = parseDate(cellAt(ws, r, 0, XLSX), XLSX);
+        const rdate = parseDate(cellAt(ws, r, 1, XLSX), XLSX);
+        const challanNo = str(cellAt(ws, r, 2, XLSX) && cellAt(ws, r, 2, XLSX).v);
+        if (!adate) { warnings.push(name + ' row ' + (r + 1) + ': A.Date bujha jay nai (challan ' + (challanNo || '?') + '), skip.'); return; }
+        if (adate < from || adate > to) return;
+        const read = row => { const o = {}; for (const c in sizeCols) { const q = numCell(cellAt(ws, row, +c, XLSX)); if (q > 0) o[sizeCols[c]] = (o[sizeCols[c]] || 0) + q; } return o; };
+        const add = (a, b) => { const o = Object.assign({}, a); for (const k in b) o[k] = (o[k] || 0) + b[k]; return o; };
+        const inv = read(r);
+        let goodRows = [], goodVariants = [];
+        for (let rr = r + 1; rr <= end; rr++) {
+          const lab = norm(cellAt(ws, rr, 3, XLSX) && cellAt(ws, rr, 3, XLSX).v);
+          if (lab === 'totalreceived(good)') goodRows.push(rr);
+          else if (lab.startsWith('totalreceived(good)')) goodVariants.push(rr);
+        }
+        let good = {};
+        (goodRows.length ? goodRows : goodVariants).forEach(rr => { good = add(good, read(rr)); });
+        const get = (col) => col == null ? '' : str(cellAt(ws, r, col, XLSX) && cellAt(ws, r, col, XLSX).v);
+        const remark = get(remCol);
+        const flags = [];
+        if (!Object.keys(inv).length && Object.keys(good).length) flags.push('Invoice qty 0, kintu received ache');
+        if (/&/.test(challanNo) || /\band\b/i.test(challanNo)) flags.push('Ek cell e ekadhik challan no');
+        if (/found|replacement|replace|return/i.test(remark)) flags.push('Remarks: ' + remark.replace(/\s+/g, ' ').slice(0, 60));
+        if (!challanNo) flags.push('Challan no faka');
+        lines.push({
+          sheet: name, item: cls.item, articles: cls.articles, challanNo, adate, rdate, inv, good,
+          ctn: get(ctnCol), po: get(poCol), remark, row: r + 1, flags
+        });
+      });
+    });
+    const ai = {}; for (const a in articleItems) ai[a] = [...articleItems[a]];
+    return { lines, sheets, warnings, articleItems: ai };
+  }
+
+  const sigOf = l => ['inv', 'good'].map(k => SIZES.map(s => (l[k] && l[k][s]) || 0).join(',')).join('|');
+  const keyOf = l => [l.sheet, l.challanNo, l.adate].join('|');
+
+  /* Compare uploaded lines with what is already saved.
+     exact same (key + qty)  -> duplicate (skip)
+     same key, different qty -> conflict (ask)
+     else                    -> new                                              */
+  function reconcile(fileLines, dbEntries) {
+    const pool = {};
+    dbEntries.forEach(e => { (pool[keyOf(e)] = pool[keyOf(e)] || []).push({ e, used: false }); });
+    const res = { fresh: [], dup: [], conflicts: [], poUpdates: [] };
+    const pending = [];
+    fileLines.forEach(l => {
+      const list = pool[keyOf(l)] || [];
+      const hit = list.find(x => !x.used && sigOf(x.e) === sigOf(l));
+      if (hit) {
+        hit.used = true; res.dup.push(l);
+        if (String(hit.e.po || '').trim() !== String(l.po || '').trim()) res.poUpdates.push({ existing: hit.e, po: l.po || '' });
+      } else pending.push(l);
+    });
+    pending.forEach(l => {
+      const list = pool[keyOf(l)] || [];
+      const other = list.find(x => !x.used);
+      if (other) { other.used = true; res.conflicts.push({ line: l, existing: other.e }); }
+      else res.fresh.push(l);
+    });
+    return res;
+  }
+
+  /* ---------- 4) FIFO allocation ---------- */
+  const poTokens = v => String(v == null ? '' : v).match(/\d{6,8}/g) || [];
+  const fifoSort = orders => orders.slice().sort((a, b) =>
+    (a.exFactory || '9999-99-99').localeCompare(b.exFactory || '9999-99-99') || (a.seq || 0) - (b.seq || 0));
+
+  function allocate(orders, entries) {
+    const res = {}, extra = {};
+    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [] }; }); });
+    const sorted = fifoSort(orders);
+    ITEMS.forEach(item => {
+      const rem = {};
+      sorted.forEach(o => { rem[o.id] = { ch: Object.assign({}, o.sizes), ph: Object.assign({}, o.sizes) }; });
+      const ents = entries.filter(e => e.item === item && e.active !== false)
+        .sort((a, b) => a.adate.localeCompare(b.adate) || (a.addedAt || 0) - (b.addedAt || 0) || (a.row || 0) - (b.row || 0));
+      ents.forEach(e => {
+        let elig = sorted.filter(o => e.articles.includes(o.article));
+        if (!elig.length) return;
+        // PO-NO priority: if the challan lists PO numbers that match our orders, only those orders get it
+        const pos = poTokens(e.po);
+        if (pos.length) { const m = elig.filter(o => pos.includes(o.orderNo)); if (m.length) elig = m; }
+        [['ch', e.inv], ['ph', e.good]].forEach(([kind, src]) => {
+          SIZES.forEach(s => {
+            let q = (src && src[s]) || 0; if (q <= 0) return;
+            for (const o of elig) {
+              if (q <= 0) break;
+              const r = rem[o.id][kind][s] || 0; if (r <= 0) continue;
+              const t = Math.min(r, q);
+              rem[o.id][kind][s] = r - t; q -= t;
+              const slot = res[o.id][item];
+              slot[kind][s] = (slot[kind][s] || 0) + t;
+              if (!slot.refs.includes(e.challanNo)) slot.refs.push(e.challanNo);
+            }
+            if (q > 0) {
+              const k = item + '|' + e.articles.join('+');
+              extra[k] = extra[k] || { item, articles: e.articles, ch: {}, ph: {} };
+              extra[k][kind][s] = (extra[k][kind][s] || 0) + q;
+            }
+          });
+        });
+      });
+    });
+    return { byOrder: res, extra: Object.values(extra) };
+  }
+
+  /* items that matter for an article: sheets seen + items that actually have entries */
+  function applicableItems(article, articleItems, entries) {
+    const set = new Set((articleItems && articleItems[article]) || []);
+    entries.forEach(e => { if (e.articles.includes(article)) set.add(e.item); });
+    return ITEMS.filter(i => set.has(i));
+  }
+
+  function computeStatus(order, alloc, items) {
+    if (order.statusOverride) return order.statusOverride;
+    if (!items.length) return 'Not Received';
+    let anyPh = false, allFull = true, anyNeed = false;
+    items.forEach(it => {
+      SIZES.forEach(s => {
+        const need = order.sizes[s] || 0, got = alloc[it].ph[s] || 0;
+        if (got > 0) anyPh = true;
+        if (need > 0) { anyNeed = true; if (got < need) allFull = false; }
+      });
+    });
+    if (anyNeed && allFull) return 'Received';
+    return anyPh ? 'Partial' : 'Not Received';
+  }
+
+  function buildView(orders, entries, articleItems) {
+    const { byOrder, extra } = allocate(orders, entries);
+    const rows = orders.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)).map((o, i) => {
+      const items = applicableItems(o.article, articleItems, entries);
+      const al = byOrder[o.id];
+      const status = computeStatus(o, al, items);
+      return { order: o, sn: i + 1, alloc: al, items, status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
+    });
+    return { rows, extra };
+  }
+
+  /* ---------- 5) Excel export (same layout as the old sheet) ---------- */
+  async function buildExport(ExcelJS, view, entries, opts) {
+    opts = opts || {};
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(opts.sheetName || 'Outsole Status', { views: [{ state: 'frozen', xSplit: 9, ySplit: 1 }] });
+    const SC0 = 10, SCN = SC0 + SIZES.length - 1, TOT = SCN + 1, REM = TOT + 1;
+    const L = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+    const head = ['S/N', 'Status', 'Article No.', 'Order No.', 'Shoe Order Qty', 'Ex-Factory', 'Row', 'Item', 'Type'].concat(SIZES).concat(['Total', 'Remarks']);
+    ws.addRow(head);
+    const border = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } }, left: { style: 'thin', color: { argb: 'FFBFBFBF' } }, bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } }, right: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+    ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E79' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; c.border = border; });
+    [6, 13, 11, 11, 15, 14, 10, 9, 13].forEach((w, i) => ws.getColumn(i + 1).width = w);
+    for (let c = SC0; c <= SCN; c++) ws.getColumn(c).width = 6.2;
+    ws.getColumn(TOT).width = 9; ws.getColumn(REM).width = 48;
+    const statusFill = { Received: 'FFC6EFCE', Partial: 'FFFFEB9C', 'Not Received': 'FFFFC7CE' };
+    let r = 2;
+    view.rows.forEach(v => {
+      const o = v.order, top = r;
+      const fillRow = (row, argb) => { for (let c = 1; c <= REM; c++) ws.getCell(row, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } }; };
+      // Order Qty row
+      ws.getCell(r, 1).value = v.sn; ws.getCell(r, 2).value = v.status; ws.getCell(r, 3).value = o.article; ws.getCell(r, 4).value = o.orderNo;
+      ws.getCell(r, 5).value = o.shoeQty; ws.getCell(r, 6).value = o.exFactory ? new Date(o.exFactory + 'T00:00:00Z') : null; ws.getCell(r, 6).numFmt = 'dd-mmm-yyyy';
+      ws.getCell(r, 7).value = 'Order Qty';
+      SIZES.forEach((s, i) => { if (o.sizes[s]) ws.getCell(r, SC0 + i).value = o.sizes[s]; });
+      ws.getCell(r, TOT).value = { formula: `SUM(${L(SC0)}${r}:${L(SCN)}${r})`, result: sumMap(o.sizes) };
+      ws.mergeCells(r, 7, r, 9);
+      for (let c = 1; c <= REM; c++) { ws.getCell(r, c).font = { bold: true }; if (c >= 7) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } }; }
+      r++;
+      ITEMS.forEach(it => {
+        const a = v.alloc[it], chR = r, phR = r + 1, baR = r + 2;
+        ws.getCell(chR, 8).value = it;
+        ws.mergeCells(chR, 8, baR, 8);
+        ws.getCell(chR, 9).value = 'Challan Qty'; ws.getCell(phR, 9).value = 'Physical Qty'; ws.getCell(baR, 9).value = 'Balance';
+        SIZES.forEach((s, i) => {
+          const c = SC0 + i;
+          if (a.ch[s]) ws.getCell(chR, c).value = a.ch[s];
+          if (a.ph[s]) ws.getCell(phR, c).value = a.ph[s];
+          const bal = (a.ph[s] || 0) - (a.ch[s] || 0);
+          ws.getCell(baR, c).value = { formula: `${L(c)}${phR}-${L(c)}${chR}`, result: bal };
+        });
+        ws.getCell(chR, TOT).value = { formula: `SUM(${L(SC0)}${chR}:${L(SCN)}${chR})`, result: sumMap(a.ch) };
+        ws.getCell(phR, TOT).value = { formula: `SUM(${L(SC0)}${phR}:${L(SCN)}${phR})`, result: sumMap(a.ph) };
+        ws.getCell(baR, TOT).value = { formula: `SUM(${L(SC0)}${baR}:${L(SCN)}${baR})`, result: sumMap(a.ph) - sumMap(a.ch) };
+        ws.getCell(chR, REM).value = a.refs.join(', ');
+        for (let k = 0; k < 3; k++) for (let c = SC0; c <= TOT; c++) { ws.getCell(chR + k, c).numFmt = k === 2 ? '#,##0;[Red]-#,##0;;' : '#,##0;-#,##0;;'; }
+        ws.getCell(baR, 9).font = { italic: true };
+        r += 3;
+      });
+      // merged order info cols A..F across 7 rows
+      for (let c = 1; c <= 6; c++) { ws.mergeCells(top, c, top + 6, c); ws.getCell(top, c).alignment = { vertical: 'middle', horizontal: 'center' }; }
+      ws.getCell(top, 2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusFill[v.status] || 'FFFFFFFF' } };
+      ws.getCell(top, 2).font = { bold: true };
+      ws.getCell(top + 1, 8).alignment = { vertical: 'middle', horizontal: 'center' };
+      ws.getCell(top + 4, 8).alignment = { vertical: 'middle', horizontal: 'center' };
+      ws.getCell(top + 1, 8).font = { bold: true }; ws.getCell(top + 4, 8).font = { bold: true };
+      for (let rr = top; rr < top + 7; rr++) for (let c = 1; c <= REM; c++) ws.getCell(rr, c).border = border;
+      for (let c = 1; c <= 6; c++) ws.getCell(top, c).font = { bold: true };
+    });
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REM } };
+    ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+
+    // Extra sheet
+    const ex = wb.addWorksheet('Extra (no order)');
+    ex.addRow(['Item', 'Article', 'Type'].concat(SIZES).concat(['Total']));
+    ex.getRow(1).font = { bold: true };
+    view.extra.forEach(x => {
+      [['ch', 'Challan Qty'], ['ph', 'Physical Qty']].forEach(([k, lab]) => {
+        ex.addRow([x.item, x.articles.join(' + '), lab].concat(SIZES.map(s => x[k][s] || null)).concat([sumMap(x[k])]));
+      });
+    });
+    ex.addRow([]);
+    ex.addRow(['Note: ei qty gulo kono order e boshe nai, karon oi article er shob order er Order Qty puron hoye geche.']);
+    ex.getColumn(1).width = 10; ex.getColumn(2).width = 16; ex.getColumn(3).width = 14;
+
+    // Challan log
+    const lg = wb.addWorksheet('Challan Log');
+    lg.addRow(['Item', 'Articles', 'Sheet', 'Challan No', 'A.Date', 'Type'].concat(SIZES).concat(['Total']));
+    lg.getRow(1).font = { bold: true };
+    entries.filter(e => e.active !== false).sort((a, b) => a.adate.localeCompare(b.adate)).forEach(e => {
+      [['inv', 'Challan Qty'], ['good', 'Received (Good)']].forEach(([k, lab]) => {
+        lg.addRow([e.item, e.articles.join(' + '), e.sheet, e.challanNo, e.adate, lab].concat(SIZES.map(s => e[k][s] || null)).concat([sumMap(e[k])]));
+      });
+    });
+    lg.getColumn(3).width = 28; lg.getColumn(4).width = 18; lg.getColumn(5).width = 12;
+    return wb;
+  }
+
+  return {
+    SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
+    parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
+    parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fifoSort,
+    applicableItems, computeStatus, buildView, buildExport, poTokens
+  };
+});
+
+</script>
+<script>
+/* =========================================================
+   Firebase config: ekhane paste koro (Settings tab theke-o dewa jay).
+   Faka (null) thakle page "Local mode" e cholbe, mane data shudhu ei browser e thakbe.
+   ========================================================= */
+const FIREBASE_CONFIG = null;
+/* e.g.
+const FIREBASE_CONFIG = { apiKey:"...", authDomain:"...", projectId:"...", storageBucket:"...", messagingSenderId:"...", appId:"..." };
+*/
+</script>
+<script>
+(function(){
+'use strict';
+const $=(s,el=document)=>el.querySelector(s), $$=(s,el=document)=>[...el.querySelectorAll(s)];
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>n?Number(n).toLocaleString('en-US'):'';
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const sum=Core.sumMap, SIZES=Core.SIZES, ITEMS=Core.ITEMS;
+const clone=x=>JSON.parse(JSON.stringify(x));
+const dmy=iso=>{if(!iso)return '';const [y,m,d]=iso.split('-');return d+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m-1]+'-'+y;};
+const todayISO=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const last=new Date(y,m+1,0).getDate();const p=n=>String(n).padStart(2,'0');return [y+'-'+p(m+1)+'-01',y+'-'+p(m+1)+'-'+p(last)];};
+
+/* ---------------- state ---------------- */
+const [mFrom,mTo]=monthRange();
+const S={orders:[],entries:[],articleItems:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+  up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
+  add:{fileName:'',plan:null,errors:[]},
+  imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
+  loaded:false, user:null, authNeeded:false};
+
+/* ---------------- storage ---------------- */
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Load hoy nai: '+src));document.head.appendChild(s);});}
+const Local={
+  mode:'local',mem:null,
+  read(){try{const t=localStorage.getItem('ost_v1');return t?JSON.parse(t):(this.mem||{});}catch(e){return this.mem||{};}},
+  write(d){this.mem=d;try{localStorage.setItem('ost_v1',JSON.stringify(d));}catch(e){}},
+  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],articleItems:d.articleItems||{}});},
+  async init(cb){this.cb=cb;this.emit();},
+  async put(col,items){const d=this.read();d[col]=d[col]||[];items.forEach(it=>{const i=d[col].findIndex(x=>x.id===it.id);if(i>=0)d[col][i]=clone(it);else d[col].push(clone(it));});this.write(d);this.emit();},
+  async del(col,ids){const d=this.read();d[col]=(d[col]||[]).filter(x=>!ids.includes(x.id));this.write(d);this.emit();},
+  async setArticleItems(m){const d=this.read();d.articleItems=m;this.write(d);this.emit();}
+};
+const FB={
+  mode:'firebase',
+  async init(cb,cfg){
+    const v='10.12.2';
+    await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-app-compat.js');
+    await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-auth-compat.js');
+    await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-firestore-compat.js');
+    firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();this.cb=cb;this.d={orders:[],entries:[],articleItems:{}};
+    return new Promise(resolve=>{
+      this.auth.onAuthStateChanged(u=>{
+        S.user=u;
+        if(!u){this.stop&&this.stop();S.authNeeded=true;S.loaded=true;resolve();render();return;}
+        S.authNeeded=false;this.listen();resolve();render();
+      });
+    });
+  },
+  listen(){
+    const db=this.db,self=this,u=[];
+    const push=()=>{self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems});};
+    u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Orders read error: '+e.message)));
+    u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Entries read error: '+e.message)));
+    u.push(db.collection('ost_meta').doc('articleItems').onSnapshot(s=>{self.d.articleItems=(s.exists&&s.data().map)||{};push();}));
+    this.stop=()=>u.forEach(f=>f());
+  },
+  async put(col,items){
+    for(let i=0;i<items.length;i+=400){const b=this.db.batch();items.slice(i,i+400).forEach(it=>{const o=clone(it);b.set(this.db.collection('ost_'+col).doc(it.id),o);});await b.commit();}
+  },
+  async del(col,ids){for(let i=0;i<ids.length;i+=400){const b=this.db.batch();ids.slice(i,i+400).forEach(id=>b.delete(this.db.collection('ost_'+col).doc(id)));await b.commit();}},
+  async setArticleItems(m){await this.db.collection('ost_meta').doc('articleItems').set({map:m});}
+};
+let Store=Local;
+function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articleItems;S.loaded=true;render();}
+
+/* ---------------- helpers ---------------- */
+let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
+function dl(buf,name){const b=new Blob([buf],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},600);}
+function readXlsx(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{try{res(XLSX.read(new Uint8Array(r.result),{type:'array'}));}catch(e){rej(e);}};r.onerror=()=>rej(new Error('File porte pari nai'));r.readAsArrayBuffer(file);});}
+function getView(){return Core.buildView(S.orders,S.entries,S.articleItems);}
+const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
+function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
+function closeModal(){const m=$('#modal');if(m)m.remove();}
+const bal=(a)=>sum(a.ph)-sum(a.ch);
+const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
+
+/* ---------------- shell ---------------- */
+const TABS=[['status','Status'],['recv','Update Receipts'],['add','Add Orders'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
+function renderShell(){
+  $('#mode').textContent=Store.mode==='firebase'?'Firebase: connected':'Local mode (data ei browser e)';
+  const w=$('#who'),so=$('#signout');
+  if(S.user){w.textContent=S.user.email;w.classList.remove('hide');so.classList.remove('hide');}else{w.classList.add('hide');so.classList.add('hide');}
+  $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+'</button>').join('');
+}
+function render(){
+  renderShell();
+  const m=$('#main');
+  if(!S.loaded){m.innerHTML='<div class="card">Loading...</div>';return;}
+  if(S.authNeeded){m.innerHTML=loginHTML();return;}
+  const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
+  m.innerHTML=({status:statusHTML,recv:recvHTML,add:addHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
+  if(keep!=null){const q=$('#q');if(q){q.focus();q.setSelectionRange(keep,keep);}}
+  const lq=document.activeElement;
+}
+
+/* ---------------- login ---------------- */
+function loginHTML(){return '<div class="card login"><h2>Sign in</h2><p class="hint">Firebase e banano email ar password diye dhuko.</p><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button class="btn" data-act="login" style="width:100%;margin-top:8px">Sign in</button><div id="lerr" class="note e hide"></div></div>';}
+
+/* ---------------- STATUS ---------------- */
+function statusHTML(){
+  const v=getView();
+  const cnt={all:v.rows.length,Received:0,Partial:0,'Not Received':0};v.rows.forEach(r=>cnt[r.status]++);
+  const arts=[...new Set(S.orders.map(o=>o.article))].sort();
+  const q=S.q.trim().toLowerCase();
+  const rows=v.rows.filter(r=>{
+    if(S.fStatus&&r.status!==S.fStatus)return false;
+    if(S.fArticle&&r.order.article!==S.fArticle)return false;
+    if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
+    return true;});
+  let h='<div class="chips">'+[['','All',cnt.all],['Received','Received',cnt.Received],['Partial','Partial',cnt.Partial],['Not Received','Not Received',cnt['Not Received']]].map(([k,l,n])=>'<div class="chip '+(S.fStatus===k?'on':'')+'" data-act="fstatus" data-v="'+k+'"><b>'+n+'</b>'+l+'</div>').join('')+'</div>';
+  h+='<div class="card"><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn" data-act="export">Download Excel</button></div>';
+  if(!S.orders.length)return h+'<div class="note">Ekhono kono order nai. "Add Orders" tab e giye ager Status file import koro ba template diye notun order add koro.</div></div>';
+  h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th></tr></thead><tbody>';
+  rows.forEach(r=>{
+    const o=r.order,a=r.alloc,open=S.open.has(o.id);
+    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td>':'<td class="n muted" colspan="3" style="text-align:center">Sheet nai</td>';
+    h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
+    if(open)h+='<tr><td colspan="12" class="detail">'+detailHTML(r)+'</td></tr>';
+  });
+  h+='</tbody></table></div>';
+  if(v.extra.length){h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+v.extra.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi article er shob order er Order Qty (size wise) puron hoye geche ba oi size e order nai. Excel e "Extra" sheet e details ache.</div>';}
+  return h+'</div>';
+}
+function detailHTML(r){
+  const o=r.order,a=r.alloc;
+  const sizes=SIZES.filter(s=>o.sizes[s]||ITEMS.some(it=>a[it].ch[s]||a[it].ph[s]));
+  let h='<div class="scroll"><table class="grid"><tr><th class="l">Row</th>'+sizes.map(s=>'<th>'+s+'</th>').join('')+'<th>Total</th></tr>';
+  h+='<tr class="h"><td class="l">Order Qty</td>'+sizes.map(s=>'<td>'+fmt(o.sizes[s])+'</td>').join('')+'<td>'+fmt(sum(o.sizes))+'</td></tr>';
+  ITEMS.forEach(it=>{
+    const x=a[it];
+    h+='<tr class="sep"><td class="l"><b>'+it+'</b> Challan</td>'+sizes.map(s=>'<td>'+fmt(x.ch[s])+'</td>').join('')+'<td>'+fmt(sum(x.ch))+'</td></tr>';
+    h+='<tr><td class="l">'+it+' Physical</td>'+sizes.map(s=>'<td>'+fmt(x.ph[s])+'</td>').join('')+'<td>'+fmt(sum(x.ph))+'</td></tr>';
+    h+='<tr><td class="l">'+it+' Balance</td>'+sizes.map(s=>{const b=(x.ph[s]||0)-(x.ch[s]||0);return '<td>'+(b?balHTML(b):'')+'</td>';}).join('')+'<td>'+balHTML(bal(x))+'</td></tr>';
+  });
+  h+='</table></div>';
+  ITEMS.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
+  h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
+  return h;
+}
+
+/* ---------------- ADD ORDERS ---------------- */
+function addHTML(){
+  const A=S.add,I=S.imp;
+  let h='<div class="split"><div class="card"><h2>1. Notun order add (template)</h2><p class="hint">Template download koro, fill koro, upload koro. Size wise ja qty dibe sheitai Order Qty hobe.</p><div class="row"><button class="btn sec" data-act="tpl">Download template</button><input type="file" id="addFile" accept=".xlsx,.xls"></div>';
+  if(A.err)h+='<div class="note e">'+esc(A.err)+'</div>';
+  if(A.plan){
+    h+='<p style="margin:12px 0 4px"><b>'+esc(A.fileName)+'</b>: '+A.plan.length+' ta order porlam.</p>';
+    if(A.errors.length)h+='<div class="note e"><b>Ei row gulo add hobe na:</b><br>'+A.errors.map(e=>'Row '+e.row+': '+esc(e.problems.join(', '))).join('<br>')+'</div>';
+    h+='<div class="scroll"><table><thead><tr><th>Row</th><th>Article</th><th>Order No</th><th>Ex-Factory</th><th class="n">Order Qty</th><th>Ki hobe</th></tr></thead><tbody>';
+    A.plan.forEach((p,i)=>{
+      const r=p.row;let act='';
+      if(p.needsAsk){const ex=p.clash[0];act='<div class="note w" style="margin:0 0 4px">Same Order No ar same Ex-Factory age ache (S/N '+(S.orders.slice().sort((a,b)=>a.seq-b.seq).findIndex(o=>o.id===ex.id)+1)+', qty '+fmt(sum(ex.sizes))+')</div><select data-act="adec" data-i="'+i+'"><option value="">-- bachai koro --</option><option value="new" '+(p.decision==='new'?'selected':'')+'>Notun alada order</option><option value="merge" '+(p.decision==='merge'?'selected':'')+'>Agertar sathe jog koro</option><option value="skip" '+(p.decision==='skip'?'selected':'')+'>Skip</option></select>';}
+      else act='<span class="tag" style="background:var(--okbg);color:var(--ok)">notun order</span>'+(p.sameOrderNo.length?' <span class="muted">(same Order No, Ex-Factory alada)</span>':'');
+      h+='<tr><td>'+r.row+'</td><td>'+esc(r.article)+'</td><td>'+esc(r.orderNo)+'</td><td>'+dmy(r.exFactory)+'</td><td class="n">'+fmt(sum(r.sizes))+'</td><td>'+act+'</td></tr>';
+    });
+    h+='</tbody></table></div><div class="row" style="margin-top:12px"><button class="btn" data-act="doadd" '+(A.plan.length?'':'disabled')+'>Add korbo</button><button class="btn sec" data-act="canceladd">Cancel</button></div>';
+  }
+  h+='</div><div class="card"><h2>2. Ager Status file import (prothombar)</h2><p class="hint">Ager Excel file theke order, size wise Order Qty ar ager challan/physical number import hobe. Ager number gulo shudhu "Compare" tab e tulona korar jonno thake.</p><input type="file" id="impFile" accept=".xlsx,.xls">';
+  if(I.err)h+='<div class="note e">'+esc(I.err)+'</div>';
+  if(I.parsed){
+    h+='<p style="margin:12px 0 4px"><b>'+esc(I.fileName)+'</b> (sheet: '+esc(I.parsed.sheet)+'): <b>'+I.parsed.orders.length+'</b> ta order.</p>';
+    if(S.orders.length)h+='<div class="note w">Ekhon '+S.orders.length+' ta order ache. <label><input type="radio" name="impmode" value="add" '+(I.mode==='add'?'checked':'')+' data-act="impmode"> Existing er sathe add</label> &nbsp; <label><input type="radio" name="impmode" value="replace" '+(I.mode==='replace'?'checked':'')+' data-act="impmode"> Shob order muche notun kore import</label></div>';
+    h+='<label><input type="checkbox" id="keepOld" '+(I.keepOld?'checked':'')+' data-act="keepold"> Ager challan/physical number compare er jonno rakho</label><div class="row" style="margin-top:10px"><button class="btn" data-act="doimport">Import</button><button class="btn sec" data-act="cancelimp">Cancel</button></div>';
+  }
+  return h+'</div></div>';
+}
+
+/* ---------------- UPDATE RECEIPTS ---------------- */
+function relevantInfo(){
+  const U=S.up,p=U.parsed;if(!p)return null;
+  const arts=new Set(S.orders.map(o=>o.article));
+  const rel=p.lines.filter(l=>l.articles.some(a=>arts.has(a)));
+  const noOrder={};p.lines.filter(l=>!l.articles.some(a=>arts.has(a))).forEach(l=>{const k=l.articles.join('+')+' ('+l.item+')';noOrder[k]=(noOrder[k]||0)+1;});
+  // sheet groups: same article+item fed by more than one sheet
+  const groups={};rel.forEach(l=>{const k=l.item+'|'+l.articles.join('+');(groups[k]=groups[k]||{item:l.item,articles:l.articles,sheets:{}}).sheets[l.sheet]=(groups[k].sheets[l.sheet]||0)+1;});
+  const multi=Object.values(groups).filter(g=>Object.keys(g.sheets).length>1);
+  return {rel,noOrder,multi};
+}
+function poNote(l){
+  const t=Core.poTokens(l.po);if(!t.length)return '';
+  const ords=S.orders.filter(o=>l.articles.includes(o.article)).map(o=>o.orderNo);
+  const hit=t.filter(x=>ords.includes(x));
+  return hit.length?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO → '+esc(hit.join(', '))+(t.length>hit.length?' (baki '+(t.length-hit.length)+' ta onno PO, Extra)':'')+'</span>'
+                   :'<span class="tag">PO-NO mile nai: '+esc(t.join(', '))+' (article wise FIFO)</span>';
+}
+function selectedLines(){
+  const info=relevantInfo();if(!info)return [];
+  return info.rel.filter(l=>S.up.sheetOn[l.sheet]!==false);
+}
+function recvHTML(){
+  const U=S.up;
+  let h='<div class="card"><h2>Receive report upload</h2><p class="hint">"AMG Outsole Insocks Shoe last size wise rcv report" file ta dao. Midsole sheet theke IMEVA, Rubber/Outsole sheet theke Rubber e data jabe. Challan no + A.Date dekhe sudhu notun challan add hobe.</p><div class="row"><input type="file" id="upFile" accept=".xlsx,.xls"><label>From (A.Date) <input type="date" id="upFrom" value="'+U.from+'"></label><label>To <input type="date" id="upTo" value="'+U.to+'"></label>'+(U.wb?'<button class="btn sec" data-act="reparse">Abar porbo</button>':'')+'</div>';
+  if(!S.orders.length)h+='<div class="note w">Age order add koro ("Add Orders" tab), noile challan kothao boshbe na.</div>';
+  if(U.err)h+='<div class="note e">'+esc(U.err)+'</div>';
+  if(!U.parsed){return h+'</div>';}
+  const p=U.parsed,info=relevantInfo();
+  h+='<p style="margin:12px 0 4px"><b>'+esc(U.fileName)+'</b>: '+p.sheets.length+' ta Midsole/Rubber/Outsole sheet, '+dmy(U.from)+' theke '+dmy(U.to)+' er moddhe <b>'+p.lines.length+'</b> ta challan line.</p>';
+  if(p.warnings.length)h+='<div class="note w"><b>Warning:</b><br>'+p.warnings.map(esc).join('<br>')+'</div>';
+  if(Object.keys(info.noOrder).length)h+='<div class="note">Ei article gulor order ekhono add kora nai, tai skip: '+Object.entries(info.noOrder).map(([k,n])=>esc(k)+' - '+n+' challan').join(', ')+'. Order add korar por ei file abar upload korle ota add hobe.</div>';
+  if(info.multi.length){
+    h+='<div class="note w"><b>Ekoi article e ekadhik sheet ache. Kon kon sheet er challan nibo?</b>';
+    info.multi.forEach(g=>{h+='<div style="margin-top:6px">'+esc(g.item)+' - article '+esc(g.articles.join('+'))+': '+Object.entries(g.sheets).map(([sh,n])=>'<label style="margin-right:14px"><input type="checkbox" data-act="sheetsel" data-sheet="'+esc(sh)+'" '+(U.sheetOn[sh]!==false?'checked':'')+'> '+esc(sh)+' ('+n+' challan)</label>').join('')+'</div>';});
+    h+='</div>';
+  }
+  const sel=selectedLines();
+  const rec=Core.reconcile(sel,S.entries);
+  U.rec=rec;
+  h+='<div class="row" style="margin:10px 0"><span class="tag" style="background:var(--okbg);color:var(--ok)">'+rec.fresh.length+' notun</span><span class="tag">'+rec.conflicts.length+' conflict</span><span class="tag" style="background:#eee;color:#555">'+rec.dup.length+' agei add kora (skip)</span>'+(rec.poUpdates.length?'<span class="tag" style="background:#eef5fc;color:#26435f">'+rec.poUpdates.length+' challan er PO-NO update hobe</span>':'')+'</div>';
+  if(rec.conflicts.length){
+    h+='<div class="note w"><b>Same challan no + date, kintu qty alada. Ki korbo?</b></div><div class="scroll"><table><thead><tr><th>Sheet</th><th>Challan</th><th>A.Date</th><th class="n">Ager Challan/Recv</th><th class="n">Notun Challan/Recv</th><th>Decision</th></tr></thead><tbody>';
+    rec.conflicts.forEach((c,i)=>{const ck=Core.keyOf(c.line)+'|'+Core.sigOf(c.line);const ch=U.choice[ck]||'';h+='<tr><td>'+esc(c.line.sheet)+'</td><td>'+esc(c.line.challanNo)+'</td><td>'+dmy(c.line.adate)+'</td><td class="n">'+fmt(sum(c.existing.inv))+' / '+fmt(sum(c.existing.good))+'</td><td class="n">'+fmt(sum(c.line.inv))+' / '+fmt(sum(c.line.good))+'</td><td><select data-act="cchoice" data-k="'+esc(ck)+'"><option value="">-- bachai koro --</option><option value="add" '+(ch==='add'?'selected':'')+'>Alada entry hishebe add</option><option value="update" '+(ch==='update'?'selected':'')+'>Ager ta update koro</option><option value="skip" '+(ch==='skip'?'selected':'')+'>Skip</option></select></td></tr>';});
+    h+='</tbody></table></div>';
+  }
+  if(rec.fresh.length){
+    h+='<h2 style="margin-top:14px;font-size:14px">Notun challan</h2><div class="scroll"><table><thead><tr><th></th><th>Item</th><th>Article</th><th>Sheet</th><th>Challan</th><th>A.Date</th><th class="n">Challan Qty</th><th class="n">Received (Good)</th><th>Check</th></tr></thead><tbody>';
+    rec.fresh.forEach((l,i)=>{const on=U.includeNew[l.sheet+'|'+l.challanNo+'|'+l.adate+'|'+Core.sigOf(l)]!==false;
+      h+='<tr><td><input type="checkbox" data-act="inc" data-k="'+esc(l.sheet+'|'+l.challanNo+'|'+l.adate+'|'+Core.sigOf(l))+'" '+(on?'checked':'')+'></td><td>'+l.item+'</td><td>'+esc(l.articles.join('+'))+'</td><td>'+esc(l.sheet)+'</td><td>'+esc(l.challanNo)+'</td><td>'+dmy(l.adate)+'</td><td class="n">'+fmt(sum(l.inv))+'</td><td class="n">'+fmt(sum(l.good))+'</td><td>'+poNote(l)+l.flags.map(f=>'<span class="tag">'+esc(f)+'</span>').join('')+'</td></tr>';});
+    h+='</tbody></table></div><div class="muted" style="margin:6px 0">Yellow tag wala line gulo ekbar dekhe niyo; dorkar na hole tick tule dao.</div>';
+  }
+  const canSave=rec.fresh.length||rec.conflicts.length||rec.poUpdates.length;
+  h+='<div class="row" style="margin-top:12px"><button class="btn" data-act="dosave" '+(canSave?'':'disabled')+'>Save korbo</button><button class="btn sec" data-act="cancelup">Cancel</button></div></div>';
+  return h;
+}
+
+/* ---------------- COMPARE ---------------- */
+function cmpHTML(){
+  const v=getView(),withOld=v.rows.filter(r=>r.order.old&&Object.keys(r.order.old).length);
+  let h='<div class="card"><h2>Ager Excel file vs notun hishab</h2><p class="hint">Ager file e ek article er shob challan ek order e boshano chilo. Ekhon size wise FIFO (Ex-Factory date jar age, shei order age) hoy ar Order Qty er beshi boshe na, beshi ta "Extra" e jay. Tai kichu number alada hote pare.</p>';
+  if(!withOld.length)return h+'<div class="note">Ager file import kora nai ba "compare er jonno rakho" tick kora chilo na.</div></div>';
+  h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Article</th><th>Order No</th><th>Item</th><th class="n">Ager Challan</th><th class="n">Notun Challan</th><th class="n">Ager Physical</th><th class="n">Notun Physical</th><th>Challan no (ager Remarks)</th></tr></thead><tbody>';
+  withOld.forEach(r=>{ITEMS.forEach(it=>{
+    const od=(r.order.old||{})[it]||{ch:{},ph:{},remarks:''};const a=r.alloc[it];
+    const oc=sum(od.ch),op=sum(od.ph),nc=sum(a.ch),np=sum(a.ph);
+    if(!oc&&!op&&!nc&&!np)return;
+    const d=(x,y)=>x===y?'':' style="background:var(--warnbg)"';
+    h+='<tr><td>'+r.sn+'</td><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+'</td><td>'+it+'</td><td class="n">'+fmt(oc)+'</td><td class="n"'+d(oc,nc)+'>'+fmt(nc)+'</td><td class="n">'+fmt(op)+'</td><td class="n"'+d(op,np)+'>'+fmt(np)+'</td><td class="muted">'+esc(od.remarks)+'</td></tr>';});});
+  return h+'</tbody></table></div></div>';
+}
+
+/* ---------------- LOG ---------------- */
+function logHTML(){
+  const q=S.logQ.trim().toLowerCase();
+  const list=S.entries.filter(e=>!q||[e.challanNo,e.sheet,e.articles.join(' ')].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.adate.localeCompare(a.adate)||String(a.challanNo).localeCompare(String(b.challanNo)));
+  let h='<div class="card"><h2>Challan Log ('+S.entries.length+')</h2><p class="hint">Je challan gulo add hoyeche. Vul hole delete korle ar auto allocate hobe na.</p><div class="row" style="margin-bottom:10px"><input id="lq" placeholder="Search challan / sheet / article" value="'+esc(S.logQ)+'" style="min-width:260px"></div><div class="scroll"><table><thead><tr><th>Item</th><th>Article</th><th>Sheet</th><th>Challan</th><th>A.Date</th><th>PO-NO</th><th class="n">Challan Qty</th><th class="n">Received</th><th></th></tr></thead><tbody>';
+  list.forEach(e=>{h+='<tr><td>'+e.item+'</td><td>'+esc(e.articles.join('+'))+'</td><td>'+esc(e.sheet)+'</td><td>'+esc(e.challanNo)+'</td><td>'+dmy(e.adate)+'</td><td>'+esc(Core.poTokens(e.po).join(', '))+'</td><td class="n">'+fmt(sum(e.inv))+'</td><td class="n">'+fmt(sum(e.good))+'</td><td><button class="btn red sm" data-act="delentry" data-id="'+e.id+'">Delete</button></td></tr>';});
+  return h+'</tbody></table></div></div>';
+}
+
+/* ---------------- SETTINGS ---------------- */
+function setHTML(){
+  const saved=localStorage.getItem('ost_fbcfg');
+  return '<div class="card"><h2>Storage</h2><p class="hint">Ekhon: <b>'+(Store.mode==='firebase'?'Firebase (shared)':'Local mode (shudhu ei browser e save hocche)')+'</b></p>'
+  +'<p>Firebase e connect korte Firebase console theke web app config copy kore ekhane paste koro (ba <code>index.html</code> er <code>FIREBASE_CONFIG</code> e boshao):</p><textarea id="fbcfg" rows="7" style="width:100%" placeholder=\'{ apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." }\'>'+esc(saved||'')+'</textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="savefb">Save ar reload</button>'+(saved?'<button class="btn sec" data-act="clearfb">Firebase disconnect</button>':'')+'</div></div>'
+  +'<div class="card"><h2>Data muchhe fela</h2><p class="hint">Sabdhan: Firebase mode e eta shobar jonno muche dey.</p><div class="row"><button class="btn red" data-act="clearentries">Shob challan entry muchbo</button><button class="btn red" data-act="clearorders">Shob order muchbo</button></div></div>';
+}
+
+/* ---------------- events ---------------- */
+document.addEventListener('click',async e=>{
+  const nb=e.target.closest('#nav button');if(nb){S.tab=nb.dataset.tab;render();return;}
+  const t=e.target.closest('[data-act]');if(!t)return;
+  const act=t.dataset.act;
+  if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='button'))return; // handled by change
+  try{await actions[act]&&actions[act](t,e);}catch(err){console.error(err);toast('Error: '+err.message,6000);}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  try{
+    if(t.id==='addFile'&&t.files[0])return loadTemplate(t.files[0]);
+    if(t.id==='impFile'&&t.files[0])return loadOldStatus(t.files[0]);
+    if(t.id==='upFile'&&t.files[0])return loadReceive(t.files[0]);
+    if(t.id==='upFrom'){S.up.from=t.value;return;}
+    if(t.id==='upTo'){S.up.to=t.value;return;}
+    if(t.id==='fart'){S.fArticle=t.value;return render();}
+    const act=t.dataset&&t.dataset.act;if(!act)return;
+    if(act==='override'){const o=S.orders.find(x=>x.id===t.dataset.id);o.statusOverride=t.value||null;await Store.put('orders',[o]);}
+    else if(act==='adec'){S.add.plan[+t.dataset.i].decision=t.value||null;}
+    else if(act==='cchoice'){S.up.choice[t.dataset.k]=t.value;}
+    else if(act==='sheetsel'){S.up.sheetOn[t.dataset.sheet]=t.checked;render();}
+    else if(act==='inc'){S.up.includeNew[t.dataset.k]=t.checked;}
+    else if(act==='impmode'){S.imp.mode=t.value;}
+    else if(act==='keepold'){S.imp.keepOld=t.checked;}
+  }catch(err){console.error(err);toast('Error: '+err.message,6000);}
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='q'){S.q=e.target.value;render();}
+  if(e.target.id==='lq'){S.logQ=e.target.value;const p=e.target.selectionStart;render();const x=$('#lq');if(x){x.focus();x.setSelectionRange(p,p);}}
+});
+$('#signout').addEventListener('click',()=>FB.auth&&FB.auth.signOut());
+
+async function loadTemplate(file){
+  S.add={fileName:file.name,plan:null,errors:[],err:''};
+  try{const wb=await readXlsx(file);const r=Core.parseTemplateWorkbook(XLSX,wb);S.add.errors=r.errors;S.add.plan=Core.planNewOrders(r.rows,S.orders);}catch(e){S.add.err=e.message;}
+  render();
+}
+async function loadOldStatus(file){
+  S.imp={fileName:file.name,parsed:null,mode:S.orders.length?'add':'add',keepOld:true,err:''};
+  try{const wb=await readXlsx(file);S.imp.parsed=Core.parseStatusWorkbook(XLSX,wb);}catch(e){S.imp.err=e.message;}
+  render();
+}
+async function loadReceive(file){
+  const U=S.up;U.fileName=file.name;U.err='';U.parsed=null;U.choice={};U.sheetOn={};U.includeNew={};
+  toast('File porchi... (kichu second lagte pare)',2500);
+  await new Promise(r=>setTimeout(r,30));
+  try{U.wb=await readXlsx(file);doParse();}catch(e){U.err=e.message;}
+  render();
+}
+function doParse(){
+  const U=S.up;
+  if(!U.from||!U.to||U.from>U.to)throw new Error('From/To date thik koro.');
+  U.parsed=Core.parseReceiveWorkbook(XLSX,U.wb,{from:U.from,to:U.to});
+  U.choice={};U.sheetOn={};U.includeNew={};
+}
+
+const actions={
+  fstatus(t){S.fStatus=t.dataset.v;render();},
+  toggle(t){const id=t.dataset.id;S.open.has(id)?S.open.delete(id):S.open.add(id);render();},
+  async export(){const v=getView();if(!v.rows.length)return toast('Export korar moto order nai');const wb=await Core.buildExport(ExcelJS,v,S.entries,{});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
+  async tpl(){const wb=await Core.buildTemplate(ExcelJS);dl(await wb.xlsx.writeBuffer(),'Outsole_New_Orders_Template.xlsx');},
+  canceladd(){S.add={fileName:'',plan:null,errors:[]};render();},
+  cancelimp(){S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};render();},
+  cancelup(){S.up={fileName:'',wb:null,from:S.up.from,to:S.up.to,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''};render();},
+  reparse(){try{doParse();}catch(e){S.up.err=e.message;}render();},
+  async doadd(){
+    const A=S.add;if(A.plan.some(p=>p.needsAsk&&!p.decision))return toast('Jar jar jonno proshno ache, ager sob gulor uttor dao.',4000);
+    let seq=nextSeq();const add=[],upd=[];
+    A.plan.forEach(p=>{
+      if(p.decision==='skip')return;
+      if(p.decision==='merge'){const ex=clone(S.orders.find(o=>o.id===p.clash[0].id));for(const s in p.row.sizes)ex.sizes[s]=(ex.sizes[s]||0)+p.row.sizes[s];ex.shoeQty=(ex.shoeQty||0)+p.row.shoeQty;upd.push(ex);return;}
+      add.push({id:uid(),seq:seq++,article:p.row.article,orderNo:p.row.orderNo,shoeQty:p.row.shoeQty,exFactory:p.row.exFactory,sizes:p.row.sizes,statusOverride:null,old:null,createdAt:Date.now()});
+    });
+    await Store.put('orders',add.concat(upd));
+    toast(add.length+' ta notun order add, '+upd.length+' ta merge hoyeche.');S.add={fileName:'',plan:null,errors:[]};S.tab='status';render();
+  },
+  async doimport(){
+    const I=S.imp;if(!I.parsed)return;
+    if(I.mode==='replace'&&S.orders.length){if(!confirm('Ager '+S.orders.length+' ta order muche notun kore import hobe. Thik ache?'))return;await Store.del('orders',S.orders.map(o=>o.id));}
+    let seq=I.mode==='replace'?1:nextSeq();
+    const list=I.parsed.orders.map(o=>({id:uid(),seq:seq++,article:o.article,orderNo:o.orderNo,shoeQty:o.shoeQty||sum(o.sizes),exFactory:o.exFactory,sizes:o.sizes,statusOverride:null,old:I.keepOld?o.old:null,createdAt:Date.now()}));
+    await Store.put('orders',list);
+    toast(list.length+' ta order import hoyeche.');S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};S.tab='recv';render();
+  },
+  async dosave(){
+    const U=S.up,rec=U.rec;if(!rec)return;
+    const cKey=c=>Core.keyOf(c.line)+'|'+Core.sigOf(c.line);
+    if(rec.conflicts.some(c=>!U.choice[cKey(c)]))return toast('Conflict er proti ta line er jonno ki korbo bachai koro.',4000);
+    const now=Date.now();let n=0;const toPut=[];const mk=(l,i)=>({id:uid(),key:Core.keyOf(l),item:l.item,articles:l.articles,sheet:l.sheet,challanNo:l.challanNo,adate:l.adate,rdate:l.rdate,inv:l.inv,good:l.good,ctn:l.ctn,po:l.po,remark:l.remark,row:l.row,addedAt:now+i,active:true});
+    rec.fresh.forEach((l,i)=>{if(U.includeNew[l.sheet+'|'+l.challanNo+'|'+l.adate+'|'+Core.sigOf(l)]===false)return;toPut.push(mk(l,n++));});
+    let upd=0;
+    rec.conflicts.forEach((c,i)=>{const ch=U.choice[cKey(c)];if(ch==='add'){toPut.push(mk(c.line,n++));}else if(ch==='update'){const e=clone(c.existing);e.inv=c.line.inv;e.good=c.line.good;e.rdate=c.line.rdate;e.remark=c.line.remark;e.ctn=c.line.ctn;toPut.push(e);upd++;}});
+    const poUp=rec.poUpdates.filter(x=>!toPut.some(t=>t.id===x.existing.id)).map(x=>Object.assign(clone(x.existing),{po:x.po}));
+    if(toPut.length||poUp.length)await Store.put('entries',toPut.concat(poUp));
+    // article -> item map (from every sheet in the file)
+    const merged=clone(S.articleItems);for(const a in U.parsed.articleItems){merged[a]=[...new Set((merged[a]||[]).concat(U.parsed.articleItems[a]))];}
+    await Store.setArticleItems(merged);
+    toast((toPut.length-upd)+' ta challan add, '+upd+' ta update hoyeche.');
+    U.parsed=null;U.wb=null;U.fileName='';S.tab='status';render();
+  },
+  edit(t){editOrder(t.dataset.id);},
+  async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
+  async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
+  async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await Store.setArticleItems({});toast('Muche feleche');},
+  async clearorders(){if(!confirm('Shob order muche jabe. Thik ache?'))return;await Store.del('orders',S.orders.map(e=>e.id));toast('Muche feleche');},
+  savefb(){
+    const txt=$('#fbcfg').value;const cfg={};
+    for(const m of txt.matchAll(/["']?(\w+)["']?\s*:\s*["']([^"']+)["']/g))cfg[m[1]]=m[2];
+    if(!cfg.apiKey||!cfg.projectId)return toast('apiKey ar projectId paoa jay nai. Config ta puro paste koro.',4000);
+    localStorage.setItem('ost_fbcfg',JSON.stringify(cfg));location.reload();
+  },
+  clearfb(){localStorage.removeItem('ost_fbcfg');location.reload();},
+  async login(){
+    const em=$('#em').value.trim(),pw=$('#pw').value;
+    try{await FB.auth.signInWithEmailAndPassword(em,pw);}catch(e){const b=$('#lerr');b.textContent=e.message;b.classList.remove('hide');}
+  }
+};
+function editOrder(id){
+  const o=S.orders.find(x=>x.id===id);
+  modal('<h2>Edit order</h2><div class="row"><label>Article<br><input id="eA" value="'+esc(o.article)+'"></label><label>Order No<br><input id="eO" value="'+esc(o.orderNo)+'"></label><label>Shoe Qty<br><input id="eQ" type="number" value="'+(o.shoeQty||'')+'"></label><label>Ex-Factory<br><input id="eD" type="date" value="'+(o.exFactory||'')+'"></label></div><div class="sizes">'+SIZES.map(s=>'<div><label>'+s+'</label><input type="number" min="0" data-s="'+s+'" value="'+(o.sizes[s]||'')+'"></div>').join('')+'</div><div class="row" style="margin-top:14px"><button class="btn" id="eSave">Save</button><button class="btn sec" id="eCancel">Cancel</button></div>');
+  $('#eCancel').onclick=closeModal;
+  $('#eSave').onclick=async()=>{
+    const n=clone(o);n.article=$('#eA').value.trim().toUpperCase();n.orderNo=$('#eO').value.trim();n.shoeQty=+$('#eQ').value||0;n.exFactory=$('#eD').value||null;
+    n.sizes={};$$('#modal [data-s]').forEach(i=>{const q=+i.value;if(q>0)n.sizes[i.dataset.s]=q;});
+    if(!n.article||!n.orderNo||!n.exFactory)return toast('Article, Order No ar Ex-Factory dorkar.');
+    await Store.put('orders',[n]);closeModal();toast('Save hoyeche');
+  };
+}
+
+/* ---------------- boot ---------------- */
+(async function boot(){
+  let cfg=FIREBASE_CONFIG;
+  if(!cfg){try{cfg=JSON.parse(localStorage.getItem('ost_fbcfg')||'null');}catch(e){}}
+  render();
+  if(cfg){
+    try{Store=FB;await FB.init(onData,cfg);}catch(e){console.error(e);Store=Local;toast('Firebase connect hoy nai ('+e.message+'). Local mode e cholchi.',7000);await Local.init(onData);}
+  }else{await Local.init(onData);}
+  render();
+})();
+})();
+</script>
+</body>
+</html>
