@@ -566,7 +566,23 @@ pre{padding:10px;overflow:auto}
    Firebase config: ekhane paste koro (Settings tab theke-o dewa jay).
    Faka (null) thakle page "Local mode" e cholbe, mane data shudhu ei browser e thakbe.
    ========================================================= */
-const FIREBASE_CONFIG = null;
+// Import the functions you need from the SDKs you need
+import { initializeApp } from "firebase/app";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyCXzXQos12ULQZzKg_Sc3k0InXV4VGS0mQ",
+  authDomain: "amg-outsole-tracker.firebaseapp.com",
+  projectId: "amg-outsole-tracker",
+  storageBucket: "amg-outsole-tracker.firebasestorage.app",
+  messagingSenderId: "835922232633",
+  appId: "1:835922232633:web:1b7d4a78d41c03a2eb14e8"
+};
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
 /* e.g.
 const FIREBASE_CONFIG = { apiKey:"...", authDomain:"...", projectId:"...", storageBucket:"...", messagingSenderId:"...", appId:"..." };
 */
