@@ -79,7 +79,7 @@ pre{padding:10px;overflow:auto}
 <nav id="nav"></nav>
 <main id="main"><div class="card">Loading...</div></main>
 <div id="toast"></div>
-
+ 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
@@ -90,12 +90,12 @@ pre{padding:10px;overflow:auto}
   else root.Core = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-
+ 
   /* ---------- sizes ---------- */
   const SIZES = [];
   for (let n = 5; n <= 16; n++) { SIZES.push(String(n)); if (n < 16) SIZES.push(n + 'H'); }
   const ITEMS = ['IMEVA', 'Rubber'];
-
+ 
   function sizeKey(v) {
     if (typeof v === 'number') {
       if (Number.isInteger(v)) return SIZES.includes(String(v)) ? String(v) : null;
@@ -109,12 +109,12 @@ pre{padding:10px;overflow:auto}
     }
     return null;
   }
-
+ 
   /* ---------- small helpers ---------- */
   const norm = s => String(s == null ? '' : s).toLowerCase().replace(/[\s_\-.:]+/g, '');
   const str = v => (v == null ? '' : String(v).trim());
   const iso = (y, m, d) => y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
-
+ 
   function parseDate(cell, XLSX) {
     if (cell == null) return null;
     let v = cell && typeof cell === 'object' && 'v' in cell ? cell.v : cell;
@@ -133,7 +133,7 @@ pre{padding:10px;overflow:auto}
     }
     return null;
   }
-
+ 
   function cellAt(ws, r, c, XLSX) { return ws[XLSX.utils.encode_cell({ r, c })]; }
   function numCell(cell) {
     if (!cell) return 0;
@@ -142,9 +142,9 @@ pre{padding:10px;overflow:auto}
     return 0;
   }
   function sheetRange(ws, XLSX) { return ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null; }
-
+ 
   const sumMap = m => Object.values(m || {}).reduce((a, b) => a + (b || 0), 0);
-
+ 
   /* ---------- 1) old status workbook  ->  orders ---------- */
   function parseStatusWorkbook(XLSX, wb) {
     const hidden = {};
@@ -197,7 +197,7 @@ pre{padding:10px;overflow:auto}
     }
     return false;
   }
-
+ 
   /* ---------- 2) order template ---------- */
   async function buildTemplate(ExcelJS) {
     const wb = new ExcelJS.Workbook();
@@ -223,7 +223,7 @@ pre{padding:10px;overflow:auto}
     ex.addRow(['Note: size wise qty ja dibe, ota-i sorasori Order Qty hishebe boshbe (kono % add hobe na). Half size = 7H, 8H ... Shoe Order Qty faka rakhle size qty er total dhora hobe.']);
     return wb;
   }
-
+ 
   function parseTemplateWorkbook(XLSX, wb) {
     const name = wb.SheetNames.find(n => norm(n) === 'orders') || wb.SheetNames[0];
     const ws = wb.Sheets[name], rg = sheetRange(ws, XLSX);
@@ -272,7 +272,7 @@ pre{padding:10px;overflow:auto}
     }
     return { sheet: name, rows, errors };
   }
-
+ 
   /* Decide what each template row needs: new / ask (same Order No + same Ex-Factory) */
   function planNewOrders(rows, existing) {
     return rows.map(r => {
@@ -281,7 +281,7 @@ pre{padding:10px;overflow:auto}
       return { row: r, sameOrderNo: same, clash: sameDate, needsAsk: sameDate.length > 0, decision: sameDate.length ? null : 'new' };
     });
   }
-
+ 
   /* ---------- 3) receive report (2nd file) ---------- */
   function classifySheet(name) {
     const m = String(name).trim().match(/^(midsole|rubber|outsole)\b/i);
@@ -292,7 +292,7 @@ pre{padding:10px;overflow:auto}
     let x; while ((x = re.exec(name))) articles.push(x[1] + x[2].toUpperCase());
     return articles.length ? { item, articles: [...new Set(articles)] } : null;
   }
-
+ 
   function parseReceiveWorkbook(XLSX, wb, opts) {
     opts = opts || {};
     const from = opts.from || '0000-00-00', to = opts.to || '9999-99-99';
@@ -358,10 +358,10 @@ pre{padding:10px;overflow:auto}
     const ai = {}; for (const a in articleItems) ai[a] = [...articleItems[a]];
     return { lines, sheets, warnings, articleItems: ai };
   }
-
+ 
   const sigOf = l => ['inv', 'good'].map(k => SIZES.map(s => (l[k] && l[k][s]) || 0).join(',')).join('|');
   const keyOf = l => [l.sheet, l.challanNo, l.adate].join('|');
-
+ 
   /* Compare uploaded lines with what is already saved.
      exact same (key + qty)  -> duplicate (skip)
      same key, different qty -> conflict (ask)
@@ -387,12 +387,12 @@ pre{padding:10px;overflow:auto}
     });
     return res;
   }
-
+ 
   /* ---------- 4) FIFO allocation ---------- */
   const poTokens = v => String(v == null ? '' : v).match(/\d{6,8}/g) || [];
   const fifoSort = orders => orders.slice().sort((a, b) =>
     (a.exFactory || '9999-99-99').localeCompare(b.exFactory || '9999-99-99') || (a.seq || 0) - (b.seq || 0));
-
+ 
   function allocate(orders, entries) {
     const res = {}, extra = {};
     orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [] }; }); });
@@ -431,14 +431,14 @@ pre{padding:10px;overflow:auto}
     });
     return { byOrder: res, extra: Object.values(extra) };
   }
-
+ 
   /* items that matter for an article: sheets seen + items that actually have entries */
   function applicableItems(article, articleItems, entries) {
     const set = new Set((articleItems && articleItems[article]) || []);
     entries.forEach(e => { if (e.articles.includes(article)) set.add(e.item); });
     return ITEMS.filter(i => set.has(i));
   }
-
+ 
   function computeStatus(order, alloc, items) {
     if (order.statusOverride) return order.statusOverride;
     if (!items.length) return 'Not Received';
@@ -453,7 +453,7 @@ pre{padding:10px;overflow:auto}
     if (anyNeed && allFull) return 'Received';
     return anyPh ? 'Partial' : 'Not Received';
   }
-
+ 
   function buildView(orders, entries, articleItems) {
     const { byOrder, extra } = allocate(orders, entries);
     const rows = orders.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)).map((o, i) => {
@@ -464,7 +464,7 @@ pre{padding:10px;overflow:auto}
     });
     return { rows, extra };
   }
-
+ 
   /* ---------- 5) Excel export (same layout as the old sheet) ---------- */
   async function buildExport(ExcelJS, view, entries, opts) {
     opts = opts || {};
@@ -525,7 +525,7 @@ pre{padding:10px;overflow:auto}
     });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REM } };
     ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
-
+ 
     // Extra sheet
     const ex = wb.addWorksheet('Extra (no order)');
     ex.addRow(['Item', 'Article', 'Type'].concat(SIZES).concat(['Total']));
@@ -538,7 +538,7 @@ pre{padding:10px;overflow:auto}
     ex.addRow([]);
     ex.addRow(['Note: ei qty gulo kono order e boshe nai, karon oi article er shob order er Order Qty puron hoye geche.']);
     ex.getColumn(1).width = 10; ex.getColumn(2).width = 16; ex.getColumn(3).width = 14;
-
+ 
     // Challan log
     const lg = wb.addWorksheet('Challan Log');
     lg.addRow(['Item', 'Articles', 'Sheet', 'Challan No', 'A.Date', 'Type'].concat(SIZES).concat(['Total']));
@@ -551,7 +551,7 @@ pre{padding:10px;overflow:auto}
     lg.getColumn(3).width = 28; lg.getColumn(4).width = 18; lg.getColumn(5).width = 12;
     return wb;
   }
-
+ 
   return {
     SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
     parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
@@ -559,20 +559,14 @@ pre{padding:10px;overflow:auto}
     applicableItems, computeStatus, buildView, buildExport, poTokens
   };
 });
-
+ 
 </script>
 <script>
 /* =========================================================
    Firebase config: ekhane paste koro (Settings tab theke-o dewa jay).
    Faka (null) thakle page "Local mode" e cholbe, mane data shudhu ei browser e thakbe.
    ========================================================= */
-// Import the functions you need from the SDKs you need
-import { initializeApp } from "firebase/app";
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
-
-// Your web app's Firebase configuration
-const firebaseConfig = {
+const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCXzXQos12ULQZzKg_Sc3k0InXV4VGS0mQ",
   authDomain: "amg-outsole-tracker.firebaseapp.com",
   projectId: "amg-outsole-tracker",
@@ -580,9 +574,6 @@ const firebaseConfig = {
   messagingSenderId: "835922232633",
   appId: "1:835922232633:web:1b7d4a78d41c03a2eb14e8"
 };
-
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
 /* e.g.
 const FIREBASE_CONFIG = { apiKey:"...", authDomain:"...", projectId:"...", storageBucket:"...", messagingSenderId:"...", appId:"..." };
 */
@@ -599,7 +590,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 const dmy=iso=>{if(!iso)return '';const [y,m,d]=iso.split('-');return d+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m-1]+'-'+y;};
 const todayISO=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const last=new Date(y,m+1,0).getDate();const p=n=>String(n).padStart(2,'0');return [y+'-'+p(m+1)+'-01',y+'-'+p(m+1)+'-'+p(last)];};
-
+ 
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
 const S={orders:[],entries:[],articleItems:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
@@ -607,7 +598,7 @@ const S={orders:[],entries:[],articleItems:{},tab:'status',q:'',fStatus:'',fArti
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
   loaded:false, user:null, authNeeded:false};
-
+ 
 /* ---------------- storage ---------------- */
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Load hoy nai: '+src));document.head.appendChild(s);});}
 const Local={
@@ -652,7 +643,7 @@ const FB={
 };
 let Store=Local;
 function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articleItems;S.loaded=true;render();}
-
+ 
 /* ---------------- helpers ---------------- */
 let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
 function dl(buf,name){const b=new Blob([buf],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},600);}
@@ -663,7 +654,7 @@ function modal(html){closeModal();const m=document.createElement('div');m.classN
 function closeModal(){const m=$('#modal');if(m)m.remove();}
 const bal=(a)=>sum(a.ph)-sum(a.ch);
 const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
-
+ 
 /* ---------------- shell ---------------- */
 const TABS=[['status','Status'],['recv','Update Receipts'],['add','Add Orders'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
 function renderShell(){
@@ -676,16 +667,16 @@ function render(){
   renderShell();
   const m=$('#main');
   if(!S.loaded){m.innerHTML='<div class="card">Loading...</div>';return;}
-  if(S.authNeeded){m.innerHTML=loginHTML();return;}
+  if(S.authNeeded&&S.tab!=='set'){m.innerHTML=loginHTML();return;}
   const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
   m.innerHTML=({status:statusHTML,recv:recvHTML,add:addHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
   if(keep!=null){const q=$('#q');if(q){q.focus();q.setSelectionRange(keep,keep);}}
   const lq=document.activeElement;
 }
-
+ 
 /* ---------------- login ---------------- */
 function loginHTML(){return '<div class="card login"><h2>Sign in</h2><p class="hint">Firebase e banano email ar password diye dhuko.</p><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button class="btn" data-act="login" style="width:100%;margin-top:8px">Sign in</button><div id="lerr" class="note e hide"></div></div>';}
-
+ 
 /* ---------------- STATUS ---------------- */
 function statusHTML(){
   const v=getView();
@@ -727,7 +718,7 @@ function detailHTML(r){
   h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
   return h;
 }
-
+ 
 /* ---------------- ADD ORDERS ---------------- */
 function addHTML(){
   const A=S.add,I=S.imp;
@@ -754,7 +745,7 @@ function addHTML(){
   }
   return h+'</div></div>';
 }
-
+ 
 /* ---------------- UPDATE RECEIPTS ---------------- */
 function relevantInfo(){
   const U=S.up,p=U.parsed;if(!p)return null;
@@ -811,7 +802,7 @@ function recvHTML(){
   h+='<div class="row" style="margin-top:12px"><button class="btn" data-act="dosave" '+(canSave?'':'disabled')+'>Save korbo</button><button class="btn sec" data-act="cancelup">Cancel</button></div></div>';
   return h;
 }
-
+ 
 /* ---------------- COMPARE ---------------- */
 function cmpHTML(){
   const v=getView(),withOld=v.rows.filter(r=>r.order.old&&Object.keys(r.order.old).length);
@@ -826,7 +817,7 @@ function cmpHTML(){
     h+='<tr><td>'+r.sn+'</td><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+'</td><td>'+it+'</td><td class="n">'+fmt(oc)+'</td><td class="n"'+d(oc,nc)+'>'+fmt(nc)+'</td><td class="n">'+fmt(op)+'</td><td class="n"'+d(op,np)+'>'+fmt(np)+'</td><td class="muted">'+esc(od.remarks)+'</td></tr>';});});
   return h+'</tbody></table></div></div>';
 }
-
+ 
 /* ---------------- LOG ---------------- */
 function logHTML(){
   const q=S.logQ.trim().toLowerCase();
@@ -835,15 +826,15 @@ function logHTML(){
   list.forEach(e=>{h+='<tr><td>'+e.item+'</td><td>'+esc(e.articles.join('+'))+'</td><td>'+esc(e.sheet)+'</td><td>'+esc(e.challanNo)+'</td><td>'+dmy(e.adate)+'</td><td>'+esc(Core.poTokens(e.po).join(', '))+'</td><td class="n">'+fmt(sum(e.inv))+'</td><td class="n">'+fmt(sum(e.good))+'</td><td><button class="btn red sm" data-act="delentry" data-id="'+e.id+'">Delete</button></td></tr>';});
   return h+'</tbody></table></div></div>';
 }
-
+ 
 /* ---------------- SETTINGS ---------------- */
 function setHTML(){
   const saved=localStorage.getItem('ost_fbcfg');
-  return '<div class="card"><h2>Storage</h2><p class="hint">Ekhon: <b>'+(Store.mode==='firebase'?'Firebase (shared)':'Local mode (shudhu ei browser e save hocche)')+'</b></p>'
+  return '<div class="card"><h2>Storage</h2><p class="hint">Ekhon: <b>'+(Store.mode==='firebase'?'Firebase (shared)':'Local mode (shudhu ei browser e save hocche)')+'</b>'+(saved?' &nbsp;(ei browser e save kora config use hocche)':'')+'</p>'
   +'<p>Firebase e connect korte Firebase console theke web app config copy kore ekhane paste koro (ba <code>index.html</code> er <code>FIREBASE_CONFIG</code> e boshao):</p><textarea id="fbcfg" rows="7" style="width:100%" placeholder=\'{ apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." }\'>'+esc(saved||'')+'</textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="savefb">Save ar reload</button>'+(saved?'<button class="btn sec" data-act="clearfb">Firebase disconnect</button>':'')+'</div></div>'
   +'<div class="card"><h2>Data muchhe fela</h2><p class="hint">Sabdhan: Firebase mode e eta shobar jonno muche dey.</p><div class="row"><button class="btn red" data-act="clearentries">Shob challan entry muchbo</button><button class="btn red" data-act="clearorders">Shob order muchbo</button></div></div>';
 }
-
+ 
 /* ---------------- events ---------------- */
 document.addEventListener('click',async e=>{
   const nb=e.target.closest('#nav button');if(nb){S.tab=nb.dataset.tab;render();return;}
@@ -876,7 +867,7 @@ document.addEventListener('input',e=>{
   if(e.target.id==='lq'){S.logQ=e.target.value;const p=e.target.selectionStart;render();const x=$('#lq');if(x){x.focus();x.setSelectionRange(p,p);}}
 });
 $('#signout').addEventListener('click',()=>FB.auth&&FB.auth.signOut());
-
+ 
 async function loadTemplate(file){
   S.add={fileName:file.name,plan:null,errors:[],err:''};
   try{const wb=await readXlsx(file);const r=Core.parseTemplateWorkbook(XLSX,wb);S.add.errors=r.errors;S.add.plan=Core.planNewOrders(r.rows,S.orders);}catch(e){S.add.err=e.message;}
@@ -900,7 +891,7 @@ function doParse(){
   U.parsed=Core.parseReceiveWorkbook(XLSX,U.wb,{from:U.from,to:U.to});
   U.choice={};U.sheetOn={};U.includeNew={};
 }
-
+ 
 const actions={
   fstatus(t){S.fStatus=t.dataset.v;render();},
   toggle(t){const id=t.dataset.id;S.open.has(id)?S.open.delete(id):S.open.add(id);render();},
@@ -959,7 +950,9 @@ const actions={
   clearfb(){localStorage.removeItem('ost_fbcfg');location.reload();},
   async login(){
     const em=$('#em').value.trim(),pw=$('#pw').value;
-    try{await FB.auth.signInWithEmailAndPassword(em,pw);}catch(e){const b=$('#lerr');b.textContent=e.message;b.classList.remove('hide');}
+    try{await FB.auth.signInWithEmailAndPassword(em,pw);}catch(e){const b=$('#lerr');const c=e.code||'';
+      b.textContent=/invalid-api-key|api-key-not-valid/.test(c+e.message)?'Firebase apiKey thik na. "Settings" tab e giye config abar paste koro.':/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)?'Email ba password thik na.':/unauthorized-domain/.test(c)?'Ei domain Firebase "Authorized domains" e nai.':e.message;
+      b.classList.remove('hide');}
   }
 };
 function editOrder(id){
@@ -973,11 +966,12 @@ function editOrder(id){
     await Store.put('orders',[n]);closeModal();toast('Save hoyeche');
   };
 }
-
+ 
 /* ---------------- boot ---------------- */
 (async function boot(){
-  let cfg=FIREBASE_CONFIG;
-  if(!cfg){try{cfg=JSON.parse(localStorage.getItem('ost_fbcfg')||'null');}catch(e){}}
+  let cfg=null;
+  try{cfg=JSON.parse(localStorage.getItem('ost_fbcfg')||'null');}catch(e){}
+  if(!cfg)cfg=FIREBASE_CONFIG;
   render();
   if(cfg){
     try{Store=FB;await FB.init(onData,cfg);}catch(e){console.error(e);Store=Local;toast('Firebase connect hoy nai ('+e.message+'). Local mode e cholchi.',7000);await Local.init(onData);}
@@ -988,3 +982,4 @@ function editOrder(id){
 </script>
 </body>
 </html>
+ 
