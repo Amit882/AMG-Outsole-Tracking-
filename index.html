@@ -71,7 +71,7 @@ pre{padding:10px;overflow:auto}
 </head>
 <body>
 <header>
-  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v22-Dec-b</span></h1>
+  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v22-Dec-c</span></h1>
   <span class="badge" id="mode"></span>
   <span class="sp"></span>
   <span id="who" class="badge hide"></span>
@@ -396,7 +396,7 @@ pre{padding:10px;overflow:auto}
  
   function allocate(orders, entries) {
     const res = {}, extra = {};
-    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [], adj: { ch: {}, ph: {} } }; }); });
+    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [], parts: [], adj: { ch: {}, ph: {} } }; }); });
     const sorted = fifoSort(orders);
     ITEMS.forEach(item => {
       const rem = {};
@@ -420,6 +420,9 @@ pre{padding:10px;overflow:auto}
               const t = Math.min(r, q);
               rem[o.id][kind][s] = r - t; q -= t;
               const slot = res[o.id][item];
+              let pt = slot.parts.find(x => x.eid === e.id);
+              if (!pt) { pt = { eid: e.id, challanNo: e.challanNo, adate: e.adate, po: e.po, ch: {}, ph: {} }; slot.parts.push(pt); }
+              pt[kind][s] = (pt[kind][s] || 0) + t;
               slot[kind][s] = (slot[kind][s] || 0) + t;
               if (!slot.refs.includes(e.challanNo)) slot.refs.push(e.challanNo);
             }
@@ -474,6 +477,9 @@ pre{padding:10px;overflow:auto}
         slot[kind][size] = (slot[kind][size] || 0) + delta;
         slot.adj[kind][size] = (slot.adj[kind][size] || 0) + delta;
         if (!slot.refs.includes('Manual adj')) slot.refs.push('Manual adj');
+        let mp = slot.parts.find(x => x.manual);
+        if (!mp) { mp = { eid: 'manual', manual: true, challanNo: 'Manual adjust', adate: '', ch: {}, ph: {} }; slot.parts.push(mp); }
+        mp[kind][size] = (mp[kind][size] || 0) + delta;
       } else if (ep.t === 'extra') {
         let b = extra.find(x => x.item === item && x.articles.includes(ep.article));
         if (!b) { b = { item, articles: [ep.article], ch: {}, ph: {} }; extra.push(b); }
@@ -652,7 +658,7 @@ const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const 
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
 function loadPeriod(){try{const p=JSON.parse(localStorage.getItem('ost_period')||'null');if(p&&p.mode)return p;}catch(e){}return {mode:'recent2',from:'',to:''};}
-const S={sum:{month:'',metric:'short',item:'all',hideZero:true,incClosed:false},period:loadPeriod(),orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+const S={ship:{date:'',article:'',item:'all',metric:'ph'},sum:{month:'',metric:'short',item:'all',hideZero:true,incClosed:false},period:loadPeriod(),orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
   up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
@@ -742,7 +748,7 @@ const shortHTML=n=>n>0?'<span class="short">'+fmt(n)+'</span>':'0';
 const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
  
 /* ---------------- shell ---------------- */
-const TABS=[['status','Status'],['sum','Summary'],['recv','Update Receipts'],['add','Add Orders'],['closed','Closed'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
+const TABS=[['status','Status'],['sum','Summary'],['ship','Shipment'],['recv','Update Receipts'],['add','Add Orders'],['closed','Closed'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
 function renderShell(){
   $('#mode').textContent=Store.mode==='firebase'?'Firebase: connected':'Local mode (data ei browser e)';
   const w=$('#who'),so=$('#signout');
@@ -761,7 +767,7 @@ function renderInner(){
   if(!S.loaded){m.innerHTML='<div class="card">Loading...<div id="bootmsg" class="muted" style="margin-top:8px">'+esc(S.bootMsg||'')+'</div><div id="bootbtn"></div></div>';if(S.bootErr)bootFail();return;}
   if(S.authNeeded&&S.tab!=='set'){m.innerHTML=loginHTML();return;}
   const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
-  m.innerHTML=({status:statusHTML,sum:summaryHTML,recv:recvHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
+  m.innerHTML=({status:statusHTML,sum:summaryHTML,ship:shipHTML,recv:recvHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
   if(keep!=null){const q=$('#q');if(q){q.focus();q.setSelectionRange(keep,keep);}}
   const lq=document.activeElement;
 }
@@ -776,22 +782,6 @@ function statusHTML(){
   const inP=openRows.filter(r=>inPeriod(r.order)),hid=openRows.filter(r=>!inPeriod(r.order));
   const cnt={all:inP.length,Received:0,Partial:0,'Not Received':0};inP.forEach(r=>cnt[r.status]++);
   const arts=[...new Set(inP.map(r=>r.order.article))].sort();
-  if(S.fArticle&&!arts.includes(S.fArticle))S.fArticle='';
-  const rows=visibleRows(v);
-  let h='<div class="chips">'+[['','All',cnt.all],['Received','Received',cnt.Received],['Partial','Partial',cnt.Partial],['Not Received','Not Received',cnt['Not Received']]].map(([k,l,n])=>'<div class="chip '+(S.fStatus===k?'on':'')+'" data-act="fstatus" data-v="'+k+'"><b>'+n+'</b>'+l+'</div>').join('')+'</div>';
-  h+='<div class="card"><div class="row" style="margin-bottom:10px"><label>Period (Ex-Factory): <select id="fper">'+PERIODS.map(([k,l])=>'<option value="'+k+'" '+(S.period.mode===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(S.period.mode==='custom'?'<input type="date" id="fperFrom" value="'+esc(S.period.from)+'"> <span>theke</span> <input type="date" id="fperTo" value="'+esc(S.period.to)+'">':'')+'</div><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn sec" data-act="closeship">Shipment close</button><button class="btn" data-act="export">Download Excel ('+rows.length+' order)</button></div>'
-    +(hid.length?'<div class="note" style="margin:0 0 10px">'+hid.length+' ta order hide kora ('+(S.period.mode==='custom'?'range er baire':'Ex-Factory '+dmy(periodCutoff())+' er age')+').'+(()=>{const pend=hid.filter(r=>r.status!=='Received').length;return pend?' <b>Er moddhe '+pend+' ta Not Received / Partial.</b>':'';})()+' <a href="#" data-act="showall">Shob dekhao</a></div>':'')
-    +(closedN?'<div class="muted" style="margin:0 0 10px">'+closedN+' ta order closed (hide kora). "Closed" tab e dekhte ba abar open korte paro.</div>':'');
-  if(!S.orders.length)return h+'<div class="note">Ekhono kono order nai. "Add Orders" tab e giye ager Status file import koro ba template diye notun order add koro.</div></div>';
-  h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">IMEVA Short</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th><th class="n">Rubber Short</th></tr></thead><tbody>';
-  rows.forEach(r=>{
-    const o=r.order,a=r.alloc,open=S.open.has(o.id);
-    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td><td class="n">'+shortHTML(sum(o.sizes)-sum(a[it].ph))+'</td>':'<td class="n muted" colspan="4" style="text-align:center">'+(r.manual?'Use hoy na':'Sheet nai')+'</td>';
-    h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+(r.adjs.length?'<span class="adjb" title="Manual adjustment ache">adj</span>':'')+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
-    if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
-  });
-  h+='</tbody></table></div>';
-  const visArts=new Set(inP.map(r=>r.order.article));const extraV=v.extra.filter(x=>x.articles.some(a=>visArts.has(a)));
   if(extraV.length){
     const SZ=Core.SIZES;
     h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+extraV.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi size e oi article er kono order er Order Qty baki nai (order size wise hishab hoy, tai ek size e beshi ashle onno size er short puron hoy na).'
@@ -823,6 +813,7 @@ function detailHTML(r){
   });
   h+='</table></div>';
   show.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
+  show.forEach(it=>{h+='<div style="margin-top:12px"><b>'+it+' challan wise (Received)</b></div>'+shipBlockHTML(r,it,'ph');});
   if(r.adjs.length)h+='<div class="note" style="margin-top:8px"><b>Manual adjustment:</b><br>'+r.adjs.map(a=>esc(Core.describeAdj(a,S.orders))+' <a href="#" data-act="deladj" data-id="'+a.id+'">[delete]</a>').join('<br>')+'</div>';
   h+='<div class="row" style="margin-top:10px"><span><b>Article '+esc(o.article)+' e use hoy:</b> '+ITEMS.map(it=>'<label style="margin-left:8px"><input type="checkbox" data-act="itemtoggle" data-article="'+esc(o.article)+'" data-item="'+it+'" '+(r.items.includes(it)?'checked':'')+'> '+it+(it==='IMEVA'?' (Midsole)':' (Outsole)')+'</label>').join('')+'</span></div>';
   h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sm" data-act="adjust" data-id="'+o.id+'">Manual adjust</button><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn sec sm" data-act="closeorder" data-id="'+o.id+'">Close this order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
@@ -914,6 +905,70 @@ function recvHTML(){
   const canSave=rec.fresh.length||rec.conflicts.length||rec.poUpdates.length;
   h+='<div class="row" style="margin-top:12px"><button class="btn" data-act="dosave" '+(canSave?'':'disabled')+'>Save korbo</button><button class="btn sec" data-act="cancelup">Cancel</button></div></div>';
   return h;
+}
+ 
+/* ---------------- SHIPMENT (challan wise) ---------------- */
+// one order + item: Order Qty row, one row per challan that fed it, total received, balance - size wise
+function shipRowsData(r,it,metric){
+  const o=r.order,a=r.alloc[it],k=metric;
+  const sizes=SIZES.filter(z=>o.sizes[z]||a.parts.some(p=>p[k][z]));
+  const parts=a.parts.filter(p=>sum(p[k])).sort((x,y)=>(x.manual?1:0)-(y.manual?1:0)||String(x.adate).localeCompare(String(y.adate))||String(x.challanNo).localeCompare(String(y.challanNo)));
+  const got={};sizes.forEach(z=>{got[z]=a[k][z]||0;});
+  const bal={};sizes.forEach(z=>{bal[z]=(o.sizes[z]||0)-got[z];});
+  return {sizes,parts,got,bal,order:sum(o.sizes),gotT:sum(got),balT:sum(bal)};
+}
+function shipBlockHTML(r,it,metric){
+  const d=shipRowsData(r,it,metric),o=r.order,lab=metric==='ph'?'Received (Physical)':'Challan Qty';
+  let h='<div class="scroll"><table class="grid"><tr><th class="l">'+it+'</th><th class="l">A.Date</th>'+d.sizes.map(z=>'<th>'+z+'</th>').join('')+'<th>Total</th></tr>';
+  h+='<tr class="h"><td class="l">Order Qty</td><td></td>'+d.sizes.map(z=>'<td>'+fmt(o.sizes[z])+'</td>').join('')+'<td>'+fmt(d.order)+'</td></tr>';
+  if(!d.parts.length)h+='<tr><td class="l muted" colspan="'+(d.sizes.length+3)+'">Ekhono kono challan ei order e boshe nai.</td></tr>';
+  d.parts.forEach(p=>{h+='<tr><td class="l">'+(p.manual?'<i>Manual adjust</i>':'Challan <b>'+esc(p.challanNo)+'</b>')+'</td><td class="l">'+(p.adate?dmy(p.adate):'')+'</td>'+d.sizes.map(z=>'<td>'+fmt(p[metric][z])+'</td>').join('')+'<td>'+fmt(sum(p[metric]))+'</td></tr>';});
+  h+='<tr class="sep"><td class="l"><b>Total '+lab+'</b></td><td></td>'+d.sizes.map(z=>'<td><b>'+fmt(d.got[z])+'</b></td>').join('')+'<td><b>'+fmt(d.gotT)+'</b></td></tr>';
+  h+='<tr><td class="l"><b>Balance (Order - '+(metric==='ph'?'Received':'Challan')+')</b></td><td></td>'+d.sizes.map(z=>'<td>'+(d.bal[z]>0?'<span class="short">'+fmt(d.bal[z])+'</span>':d.bal[z]<0?'<span class="pos">+'+fmt(-d.bal[z])+'</span>':'')+'</td>').join('')+'<td>'+(d.balT>0?'<span class="short">'+fmt(d.balT)+'</span>':fmt(d.balT))+'</td></tr></table></div>';
+  return h;
+}
+function shipDates(){return [...new Set(S.orders.map(o=>o.exFactory).filter(Boolean))].sort();}
+function shipData(){
+  const cf=S.ship,v=getView(),dates=shipDates();
+  if(!dates.includes(cf.date)){const t=todayISO();cf.date=dates.find(d=>d>=t)||dates[dates.length-1]||'';}
+  const rows=v.rows.filter(r=>r.order.exFactory===cf.date&&(!cf.article||r.order.article===cf.article));
+  return {v,dates,rows};
+}
+function shipHTML(){
+  const cf=S.ship,{v,dates,rows}=shipData();
+  if(!dates.length)return '<div class="card"><h2>Shipment wise challan details</h2><div class="note">Ekhono order nai.</div></div>';
+  const arts=[...new Set(v.rows.filter(r=>r.order.exFactory===cf.date).map(r=>r.order.article))].sort();
+  let h='<div class="card"><h2>Shipment wise: kon challan theke koto, kon size e koto baki</h2><p class="hint">Ek shipment date (Ex-Factory) select koro. Protita order er Order Qty, kon kon challan e koto size wise received hoyeche, ar size wise Balance dekhabe.</p>'
+   +'<div class="row" style="gap:12px;flex-wrap:wrap;margin-bottom:10px"><label>Shipment date <select id="shDate">'+dates.map(d=>'<option value="'+d+'" '+(cf.date===d?'selected':'')+'>'+dmy(d)+'</option>').join('')+'</select></label>'
+   +'<label>Article <select id="shArt"><option value="">Shob</option>'+arts.map(a=>'<option '+(cf.article===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select></label>'
+   +'<label>Item <select id="shItem"><option value="all">IMEVA + Rubber</option>'+ITEMS.map(i=>'<option '+(cf.item===i?'selected':'')+'>'+i+'</option>').join('')+'</select></label>'
+   +'<label>Qty <select id="shMetric"><option value="ph" '+(cf.metric==='ph'?'selected':'')+'>Received (Physical)</option><option value="ch" '+(cf.metric==='ch'?'selected':'')+'>Challan Qty</option></select></label><span style="flex:1"></span><button class="btn" data-act="shipexport">Download Excel</button></div>';
+  if(!rows.length)return h+'<div class="note">Ei date e kono order nai.</div></div>';
+  // overview per article/item
+  h+='<div class="scroll"><table><thead><tr><th>Article</th><th>Order No</th><th>Item</th><th class="n">Order Qty</th><th class="n">'+(cf.metric==='ph'?'Received':'Challan')+'</th><th class="n">Balance</th><th>Challan</th></tr></thead><tbody>';
+  const blocks=[];
+  rows.forEach(r=>{(r.items.length?r.items:ITEMS).filter(it=>cf.item==='all'||cf.item===it).forEach(it=>{
+    const d=shipRowsData(r,it,cf.metric);blocks.push([r,it,d]);
+    h+='<tr><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+(r.order.closed?' <span class="tag">closed</span>':'')+'</td><td>'+it+'</td><td class="n">'+fmt(d.order)+'</td><td class="n">'+fmt(d.gotT)+'</td><td class="n">'+shortHTML(d.balT)+'</td><td class="muted">'+esc(d.parts.map(p=>p.challanNo).join(', '))+'</td></tr>';});});
+  h+='</tbody></table></div>';
+  blocks.forEach(([r,it])=>{h+='<h3 style="margin:18px 0 6px;font-size:14px">'+esc(r.order.article)+' | Order '+esc(r.order.orderNo)+' | Ex-Factory '+dmy(r.order.exFactory)+'</h3>'+shipBlockHTML(r,it,cf.metric);});
+  return h+'</div>';
+}
+async function shipExport(){
+  const cf=S.ship,{rows}=shipData();if(!rows.length)return toast('Export korar moto data nai.');
+  const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Shipment '+cf.date);let r=1;
+  ws.addRow(['Shipment Ex-Factory '+dmy(cf.date)+' | '+(cf.metric==='ph'?'Received (Physical)':'Challan Qty')]).font={bold:true,size:12};r++;
+  rows.forEach(row=>{(row.items.length?row.items:ITEMS).filter(it=>cf.item==='all'||cf.item===it).forEach(it=>{
+    const d=shipRowsData(row,it,cf.metric),o=row.order;ws.addRow([]);
+    const t=ws.addRow(['Article '+o.article+' | Order '+o.orderNo+' | '+it]);t.font={bold:true};
+    const hd=ws.addRow(['Row','A.Date'].concat(d.sizes).concat(['Total']));hd.font={bold:true,color:{argb:'FFFFFFFF'}};hd.eachCell(c=>{c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF1F4E79'}};c.alignment={horizontal:'center'};});
+    const q=ws.addRow(['Order Qty',''].concat(d.sizes.map(z=>o.sizes[z]||null)).concat([d.order]));q.font={bold:true};q.eachCell(c=>{c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFDDEBF7'}};});
+    d.parts.forEach(p=>ws.addRow([p.manual?'Manual adjust':'Challan '+p.challanNo,p.adate||''].concat(d.sizes.map(z=>p[cf.metric][z]||null)).concat([sum(p[cf.metric])])));
+    ws.addRow(['Total '+(cf.metric==='ph'?'Received':'Challan'),''].concat(d.sizes.map(z=>d.got[z]||null)).concat([d.gotT])).font={bold:true};
+    const b=ws.addRow(['Balance (Order - '+(cf.metric==='ph'?'Received':'Challan')+')',''].concat(d.sizes.map(z=>d.bal[z]||null)).concat([d.balT]));b.font={bold:true,color:{argb:'FFC00000'}};
+  });});
+  ws.getColumn(1).width=34;ws.getColumn(2).width=12;for(let c=3;c<=30;c++)ws.getColumn(c).width=8;
+  dl(await wb.xlsx.writeBuffer(),'Shipment_'+cf.date+'_'+todayISO()+'.xlsx');
 }
  
 /* ---------------- SUMMARY ---------------- */
@@ -1094,6 +1149,10 @@ document.addEventListener('change',async e=>{
     if(t.id==='upFrom'){S.up.from=t.value;return;}
     if(t.id==='upTo'){S.up.to=t.value;return;}
     if(t.id==='fart'){S.fArticle=t.value;return render();}
+    if(t.id==='shDate'){S.ship.date=t.value;return render();}
+    if(t.id==='shArt'){S.ship.article=t.value;return render();}
+    if(t.id==='shItem'){S.ship.item=t.value;return render();}
+    if(t.id==='shMetric'){S.ship.metric=t.value;return render();}
     if(t.id==='sMonth'){S.sum.month=t.value;return render();}
     if(t.id==='sMetric'){S.sum.metric=t.value;return render();}
     if(t.id==='sItem'){S.sum.item=t.value;return render();}
@@ -1226,6 +1285,7 @@ const actions={
   async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
   adjust(t){openAdjust(t.dataset.id);},
   async sumexport(){await sumExport();},
+  async shipexport(){await shipExport();},
   async deladj(t,e){e&&e.preventDefault&&e.preventDefault();const a=S.adjs.find(x=>x.id===t.dataset.id);if(!a||!confirm('Ei adjustment delete korbo?\n'+Core.describeAdj(a,S.orders)))return;await Store.del('adj',[a.id]);toast('Adjustment delete hoyeche.');},
   async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
   async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await Store.setArticleItems({});toast('Muche feleche');},
