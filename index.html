@@ -743,7 +743,19 @@ function statusHTML(){
   });
   h+='</tbody></table></div>';
   const visArts=new Set(inP.map(r=>r.order.article));const extraV=v.extra.filter(x=>x.articles.some(a=>visArts.has(a)));
-  if(extraV.length){h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+extraV.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi article er shob order er Order Qty (size wise) puron hoye geche ba oi size e order nai. Excel e "Extra" sheet e details ache.</div>';}
+  if(extraV.length){
+    const SZ=Core.SIZES;
+    h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+extraV.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi size e oi article er kono order er Order Qty baki nai (order size wise hishab hoy, tai ek size e beshi ashle onno size er short puron hoy na).'
+      +'<details style="margin-top:8px"><summary style="cursor:pointer"><b>Size wise details dekho</b></summary><div class="scroll"><table style="margin-top:8px"><thead><tr><th>Item / Article</th><th></th>'+SZ.map(z=>'<th class="n">'+z+'</th>').join('')+'<th class="n">Total</th></tr></thead><tbody>'
+      +extraV.map(x=>{
+        const rs=v.rows.filter(r=>x.articles.includes(r.order.article)&&!r.order.closed);
+        const need=z=>rs.reduce((t,r)=>t+Math.max(0,(r.order.sizes[z]||0)-((r.alloc[x.item].ph[z])||0)),0);
+        const cell=(f)=>SZ.map(z=>{const q=f(z);return '<td class="n">'+(q?fmt(q):'')+'</td>';}).join('');
+        const nm='<td rowspan="2">'+esc(x.item+' '+x.articles.join('+'))+'</td>';
+        return '<tr>'+nm+'<td>Extra (physical)</td>'+cell(z=>x.ph[z]||0)+'<td class="n">'+fmt(sum(x.ph))+'</td></tr><tr><td>Order e ekhono short</td>'+cell(need)+'<td class="n">'+fmt(SZ.reduce((t,z)=>t+need(z),0))+'</td></tr>';
+      }).join('')
+      +'</tbody></table></div><div class="muted" style="margin-top:6px">Ek-i size e Extra ar Short ek shathe thakar kotha na (thakle bug, tahole oi size e order e boshto). Extra Excel er "Extra (no order)" sheet e-o ache.</div></details></div>';
+  }
   return h+'</div>';
 }
 function detailHTML(r){
