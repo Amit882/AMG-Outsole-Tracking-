@@ -439,6 +439,12 @@ pre{padding:10px;overflow:auto}
     return ITEMS.filter(i => set.has(i));
   }
  
+  /* manual setting (override) wins; otherwise sheets seen + items that have entries */
+  function enabledItems(article, articleItems, entries, override) {
+    const ov = override && override[article];
+    if (ov && ov.length) return ITEMS.filter(i => ov.includes(i));
+    return applicableItems(article, articleItems, entries);
+  }
   function computeStatus(order, alloc, items) {
     if (order.statusOverride) return order.statusOverride;
     if (!items.length) return 'Not Received';
@@ -454,13 +460,16 @@ pre{padding:10px;overflow:auto}
     return anyPh ? 'Partial' : 'Not Received';
   }
  
-  function buildView(orders, entries, articleItems) {
+  function buildView(orders, allEntries, articleItems, override) {
+    override = override || {};
+    // entries of an item that is switched off for the article are ignored (they stay saved)
+    const entries = allEntries.filter(e => e.articles.some(a => enabledItems(a, articleItems, allEntries, override).includes(e.item)));
     const { byOrder, extra } = allocate(orders, entries);
     const rows = orders.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)).map((o, i) => {
-      const items = applicableItems(o.article, articleItems, entries);
+      const items = enabledItems(o.article, articleItems, allEntries, override);
       const al = byOrder[o.id];
       const status = computeStatus(o, al, items);
-      return { order: o, sn: i + 1, alloc: al, items, status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
+      return { order: o, sn: i + 1, alloc: al, items, manual: !!(override[o.article] && override[o.article].length), status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
     });
     return { rows, extra };
   }
@@ -493,9 +502,10 @@ pre{padding:10px;overflow:auto}
       ws.mergeCells(r, 7, r, 9);
       for (let c = 1; c <= REM; c++) { ws.getCell(r, c).font = { bold: true }; if (c >= 7) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } }; }
       r++;
-      ITEMS.forEach(it => {
+      const show = v.items.length ? v.items : ITEMS;
+      show.forEach(it => {
         const a = v.alloc[it], chR = r, phR = r + 1, baR = r + 2, shR = r + 3;
-        const active = v.items.includes(it) || sumMap(a.ch) || sumMap(a.ph);
+        const active = true;
         ws.getCell(chR, 8).value = it;
         ws.mergeCells(chR, 8, shR, 8);
         ws.getCell(chR, 9).value = 'Challan Qty'; ws.getCell(phR, 9).value = 'Physical Qty'; ws.getCell(baR, 9).value = 'Balance'; ws.getCell(shR, 9).value = 'Short (vs Order Qty)';
@@ -519,13 +529,12 @@ pre{padding:10px;overflow:auto}
         r += 4;
       });
       // merged order info cols A..F across 7 rows
-      for (let c = 1; c <= 6; c++) { ws.mergeCells(top, c, top + 8, c); ws.getCell(top, c).alignment = { vertical: 'middle', horizontal: 'center' }; }
+      const blockRows = 1 + 4 * show.length;
+      for (let c = 1; c <= 6; c++) { ws.mergeCells(top, c, top + blockRows - 1, c); ws.getCell(top, c).alignment = { vertical: 'middle', horizontal: 'center' }; }
       ws.getCell(top, 2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusFill[v.status] || 'FFFFFFFF' } };
       ws.getCell(top, 2).font = { bold: true };
-      ws.getCell(top + 1, 8).alignment = { vertical: 'middle', horizontal: 'center' };
-      ws.getCell(top + 5, 8).alignment = { vertical: 'middle', horizontal: 'center' };
-      ws.getCell(top + 1, 8).font = { bold: true }; ws.getCell(top + 5, 8).font = { bold: true };
-      for (let rr = top; rr < top + 9; rr++) for (let c = 1; c <= REM; c++) ws.getCell(rr, c).border = border;
+      show.forEach((it, k) => { const cc = ws.getCell(top + 1 + 4 * k, 8); cc.alignment = { vertical: 'middle', horizontal: 'center' }; cc.font = { bold: true }; });
+      for (let rr = top; rr < top + blockRows; rr++) for (let c = 1; c <= REM; c++) ws.getCell(rr, c).border = border;
       for (let c = 1; c <= 6; c++) ws.getCell(top, c).font = { bold: true };
     });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REM } };
@@ -561,7 +570,7 @@ pre{padding:10px;overflow:auto}
     SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
     parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
     parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fifoSort,
-    applicableItems, computeStatus, buildView, buildExport, poTokens
+    applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens
   };
 });
  
@@ -598,7 +607,7 @@ const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const 
  
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
-const S={orders:[],entries:[],articleItems:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+const S={orders:[],entries:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
   up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
@@ -610,11 +619,12 @@ const Local={
   mode:'local',mem:null,
   read(){try{const t=localStorage.getItem('ost_v1');return t?JSON.parse(t):(this.mem||{});}catch(e){return this.mem||{};}},
   write(d){this.mem=d;try{localStorage.setItem('ost_v1',JSON.stringify(d));}catch(e){}},
-  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],articleItems:d.articleItems||{}});},
+  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],articleItems:d.articleItems||{},itemOverride:d.itemOverride||{}});},
   async init(cb){this.cb=cb;this.emit();},
   async put(col,items){const d=this.read();d[col]=d[col]||[];items.forEach(it=>{const i=d[col].findIndex(x=>x.id===it.id);if(i>=0)d[col][i]=clone(it);else d[col].push(clone(it));});this.write(d);this.emit();},
   async del(col,ids){const d=this.read();d[col]=(d[col]||[]).filter(x=>!ids.includes(x.id));this.write(d);this.emit();},
-  async setArticleItems(m){const d=this.read();d.articleItems=m;this.write(d);this.emit();}
+  async setArticleItems(m){const d=this.read();d.articleItems=m;this.write(d);this.emit();},
+  async setItemOverride(m){const d=this.read();d.itemOverride=m;this.write(d);this.emit();}
 };
 const FB={
   mode:'firebase',
@@ -623,7 +633,7 @@ const FB={
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-app-compat.js');
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-auth-compat.js');
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-firestore-compat.js');
-    firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();this.cb=cb;this.d={orders:[],entries:[],articleItems:{}};
+    firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();this.cb=cb;this.d={orders:[],entries:[],articleItems:{},itemOverride:{}};
     return new Promise(resolve=>{
       this.auth.onAuthStateChanged(u=>{
         S.user=u;
@@ -634,26 +644,28 @@ const FB={
   },
   listen(){
     const db=this.db,self=this,u=[];
-    const push=()=>{self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems});};
+    const push=()=>{self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
     u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Orders read error: '+e.message)));
     u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Entries read error: '+e.message)));
     u.push(db.collection('ost_meta').doc('articleItems').onSnapshot(s=>{self.d.articleItems=(s.exists&&s.data().map)||{};push();}));
+    u.push(db.collection('ost_meta').doc('itemOverride').onSnapshot(s=>{self.d.itemOverride=(s.exists&&s.data().map)||{};push();}));
     this.stop=()=>u.forEach(f=>f());
   },
   async put(col,items){
     for(let i=0;i<items.length;i+=400){const b=this.db.batch();items.slice(i,i+400).forEach(it=>{const o=clone(it);b.set(this.db.collection('ost_'+col).doc(it.id),o);});await b.commit();}
   },
   async del(col,ids){for(let i=0;i<ids.length;i+=400){const b=this.db.batch();ids.slice(i,i+400).forEach(id=>b.delete(this.db.collection('ost_'+col).doc(id)));await b.commit();}},
-  async setArticleItems(m){await this.db.collection('ost_meta').doc('articleItems').set({map:m});}
+  async setArticleItems(m){await this.db.collection('ost_meta').doc('articleItems').set({map:m});},
+  async setItemOverride(m){await this.db.collection('ost_meta').doc('itemOverride').set({map:m});}
 };
 let Store=Local;
-function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articleItems;S.loaded=true;render();}
+function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articleItems;S.itemOverride=d.itemOverride||{};S.loaded=true;render();}
  
 /* ---------------- helpers ---------------- */
 let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
 function dl(buf,name){const b=new Blob([buf],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},600);}
 function readXlsx(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{try{res(XLSX.read(new Uint8Array(r.result),{type:'array'}));}catch(e){rej(e);}};r.onerror=()=>rej(new Error('File porte pari nai'));r.readAsArrayBuffer(file);});}
-function getView(){return Core.buildView(S.orders,S.entries,S.articleItems);}
+function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride);}
 const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
 function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
 function closeModal(){const m=$('#modal');if(m)m.remove();}
@@ -700,7 +712,7 @@ function statusHTML(){
   h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">IMEVA Short</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th><th class="n">Rubber Short</th></tr></thead><tbody>';
   rows.forEach(r=>{
     const o=r.order,a=r.alloc,open=S.open.has(o.id);
-    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td><td class="n">'+shortHTML(sum(o.sizes)-sum(a[it].ph))+'</td>':'<td class="n muted" colspan="4" style="text-align:center">Sheet nai</td>';
+    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td><td class="n">'+shortHTML(sum(o.sizes)-sum(a[it].ph))+'</td>':'<td class="n muted" colspan="4" style="text-align:center">'+(r.manual?'Use hoy na':'Sheet nai')+'</td>';
     h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
     if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
   });
@@ -713,15 +725,17 @@ function detailHTML(r){
   const sizes=SIZES.filter(s=>o.sizes[s]||ITEMS.some(it=>a[it].ch[s]||a[it].ph[s]));
   let h='<div class="scroll"><table class="grid"><tr><th class="l">Row</th>'+sizes.map(s=>'<th>'+s+'</th>').join('')+'<th>Total</th></tr>';
   h+='<tr class="h"><td class="l">Order Qty</td>'+sizes.map(s=>'<td>'+fmt(o.sizes[s])+'</td>').join('')+'<td>'+fmt(sum(o.sizes))+'</td></tr>';
-  ITEMS.forEach(it=>{
+  const show=r.items.length?r.items:ITEMS;
+  show.forEach(it=>{
     const x=a[it];
     h+='<tr class="sep"><td class="l"><b>'+it+'</b> Challan</td>'+sizes.map(s=>'<td>'+fmt(x.ch[s])+'</td>').join('')+'<td>'+fmt(sum(x.ch))+'</td></tr>';
     h+='<tr><td class="l">'+it+' Physical</td>'+sizes.map(s=>'<td>'+fmt(x.ph[s])+'</td>').join('')+'<td>'+fmt(sum(x.ph))+'</td></tr>';
     h+='<tr><td class="l">'+it+' Balance</td>'+sizes.map(s=>{const b=(x.ph[s]||0)-(x.ch[s]||0);return '<td>'+(b?balHTML(b):'')+'</td>';}).join('')+'<td>'+balHTML(bal(x))+'</td></tr>';
-    if(r.items.includes(it)||sum(x.ch)||sum(x.ph))h+='<tr><td class="l"><b>'+it+' Short</b> (vs Order Qty)</td>'+sizes.map(s=>{const b=(o.sizes[s]||0)-(x.ph[s]||0);return '<td>'+(b>0?'<span class="short">'+fmt(b)+'</span>':'')+'</td>';}).join('')+'<td>'+shortHTML(sum(o.sizes)-sum(x.ph))+'</td></tr>';
+    h+='<tr><td class="l"><b>'+it+' Short</b> (vs Order Qty)</td>'+sizes.map(s=>{const b=(o.sizes[s]||0)-(x.ph[s]||0);return '<td>'+(b>0?'<span class="short">'+fmt(b)+'</span>':'')+'</td>';}).join('')+'<td>'+shortHTML(sum(o.sizes)-sum(x.ph))+'</td></tr>';
   });
   h+='</table></div>';
-  ITEMS.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
+  show.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
+  h+='<div class="row" style="margin-top:10px"><span><b>Article '+esc(o.article)+' e use hoy:</b> '+ITEMS.map(it=>'<label style="margin-left:8px"><input type="checkbox" data-act="itemtoggle" data-article="'+esc(o.article)+'" data-item="'+it+'" '+(r.items.includes(it)?'checked':'')+'> '+it+(it==='IMEVA'?' (Midsole)':' (Outsole)')+'</label>').join('')+'</span></div>';
   h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
   return h;
 }
@@ -757,12 +771,14 @@ function addHTML(){
 function relevantInfo(){
   const U=S.up,p=U.parsed;if(!p)return null;
   const arts=new Set(S.orders.map(o=>o.article));
-  const rel=p.lines.filter(l=>l.articles.some(a=>arts.has(a)));
+  const onFor=l=>l.articles.some(a=>arts.has(a)&&(!(S.itemOverride[a]&&S.itemOverride[a].length)||S.itemOverride[a].includes(l.item)));
+  const rel=p.lines.filter(onFor);
+  const off=p.lines.filter(l=>l.articles.some(a=>arts.has(a))&&!onFor(l));
   const noOrder={};p.lines.filter(l=>!l.articles.some(a=>arts.has(a))).forEach(l=>{const k=l.articles.join('+')+' ('+l.item+')';noOrder[k]=(noOrder[k]||0)+1;});
   // sheet groups: same article+item fed by more than one sheet
   const groups={};rel.forEach(l=>{const k=l.item+'|'+l.articles.join('+');(groups[k]=groups[k]||{item:l.item,articles:l.articles,sheets:{}}).sheets[l.sheet]=(groups[k].sheets[l.sheet]||0)+1;});
   const multi=Object.values(groups).filter(g=>Object.keys(g.sheets).length>1);
-  return {rel,noOrder,multi};
+  return {rel,noOrder,multi,off};
 }
 function poNote(l){
   const t=Core.poTokens(l.po);if(!t.length)return '';
@@ -785,6 +801,7 @@ function recvHTML(){
   h+='<p style="margin:12px 0 4px"><b>'+esc(U.fileName)+'</b>: '+p.sheets.length+' ta Midsole/Rubber/Outsole sheet, '+dmy(U.from)+' theke '+dmy(U.to)+' er moddhe <b>'+p.lines.length+'</b> ta challan line.</p>';
   if(p.warnings.length)h+='<div class="note w"><b>Warning:</b><br>'+p.warnings.map(esc).join('<br>')+'</div>';
   if(Object.keys(info.noOrder).length)h+='<div class="note">Ei article gulor order ekhono add kora nai, tai skip: '+Object.entries(info.noOrder).map(([k,n])=>esc(k)+' - '+n+' challan').join(', ')+'. Order add korar por ei file abar upload korle ota add hobe.</div>';
+  if(info.off.length){const c={};info.off.forEach(l=>{const k=l.articles.join('+')+' ('+l.item+')';c[k]=(c[k]||0)+1;});h+='<div class="note">Ei item gulo article e "use hoy na" set kora, tai skip: '+Object.entries(c).map(([k,n])=>esc(k)+' - '+n+' challan').join(', ')+'.</div>';}
   if(info.multi.length){
     h+='<div class="note w"><b>Ekoi article e ekadhik sheet ache. Kon kon sheet er challan nibo?</b>';
     info.multi.forEach(g=>{h+='<div style="margin-top:6px">'+esc(g.item)+' - article '+esc(g.articles.join('+'))+': '+Object.entries(g.sheets).map(([sh,n])=>'<label style="margin-right:14px"><input type="checkbox" data-act="sheetsel" data-sheet="'+esc(sh)+'" '+(U.sheetOn[sh]!==false?'checked':'')+'> '+esc(sh)+' ('+n+' challan)</label>').join('')+'</div>';});
@@ -816,7 +833,7 @@ function cmpHTML(){
   let h='<div class="card"><h2>Ager Excel file vs notun hishab</h2><p class="hint">Ager file e ek article er shob challan ek order e boshano chilo. Ekhon size wise FIFO (Ex-Factory date jar age, shei order age) hoy ar Order Qty er beshi boshe na, beshi ta "Extra" e jay. Tai kichu number alada hote pare.</p>';
   if(!withOld.length)return h+'<div class="note">Ager file import kora nai ba "compare er jonno rakho" tick kora chilo na.</div></div>';
   h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Article</th><th>Order No</th><th>Item</th><th class="n">Ager Challan</th><th class="n">Notun Challan</th><th class="n">Ager Physical</th><th class="n">Notun Physical</th><th>Challan no (ager Remarks)</th></tr></thead><tbody>';
-  withOld.forEach(r=>{ITEMS.forEach(it=>{
+  withOld.forEach(r=>{(r.items.length?r.items:ITEMS).forEach(it=>{
     const od=(r.order.old||{})[it]||{ch:{},ph:{},remarks:''};const a=r.alloc[it];
     const oc=sum(od.ch),op=sum(od.ph),nc=sum(a.ch),np=sum(a.ph);
     if(!oc&&!op&&!nc&&!np)return;
@@ -839,7 +856,17 @@ function setHTML(){
   const saved=localStorage.getItem('ost_fbcfg');
   return '<div class="card"><h2>Storage</h2><p class="hint">Ekhon: <b>'+(Store.mode==='firebase'?'Firebase (shared)':'Local mode (shudhu ei browser e save hocche)')+'</b>'+(saved?' &nbsp;(ei browser e save kora config use hocche)':'')+'</p>'
   +'<p>Firebase e connect korte Firebase console theke web app config copy kore ekhane paste koro (ba <code>index.html</code> er <code>FIREBASE_CONFIG</code> e boshao):</p><textarea id="fbcfg" rows="7" style="width:100%" placeholder=\'{ apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." }\'>'+esc(saved||'')+'</textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="savefb">Save ar reload</button>'+(saved?'<button class="btn sec" data-act="clearfb">Firebase disconnect</button>':'')+'</div></div>'
-  +'<div class="card"><h2>Data muchhe fela</h2><p class="hint">Sabdhan: Firebase mode e eta shobar jonno muche dey.</p><div class="row"><button class="btn red" data-act="clearentries">Shob challan entry muchbo</button><button class="btn red" data-act="clearorders">Shob order muchbo</button></div></div>';
+  +articleCardHTML()+'<div class="card"><h2>Data muchhe fela</h2><p class="hint">Sabdhan: Firebase mode e eta shobar jonno muche dey.</p><div class="row"><button class="btn red" data-act="clearentries">Shob challan entry muchbo</button><button class="btn red" data-act="clearorders">Shob order muchbo</button></div></div>';
+}
+ 
+function articleCardHTML(){
+  const arts=[...new Set(S.orders.map(o=>o.article))].sort();
+  let h='<div class="card"><h2>Article wise item (IMEVA / Rubber)</h2><p class="hint">Kon article e Midsole (IMEVA) use hoy na, oita untick koro. Taile status, Short ar Excel e oi item ashbe na. Challan gulo Log e thakbe, abar tick korle phire ashbe.</p>';
+  if(!arts.length)return h+'<div class="note">Ekhono order nai.</div></div>';
+  h+='<div class="scroll"><table><thead><tr><th>Article</th><th>IMEVA (Midsole)</th><th>Rubber (Outsole)</th><th>Source</th><th></th></tr></thead><tbody>';
+  arts.forEach(a=>{const on=Core.enabledItems(a,S.articleItems,S.entries,S.itemOverride),man=!!(S.itemOverride[a]&&S.itemOverride[a].length);
+    h+='<tr><td>'+esc(a)+'</td>'+ITEMS.map(it=>'<td><input type="checkbox" data-act="itemtoggle" data-article="'+esc(a)+'" data-item="'+it+'" '+(on.includes(it)?'checked':'')+'></td>').join('')+'<td class="muted">'+(man?'manual':'sheet theke auto')+'</td><td>'+(man?'<button class="btn sec sm" data-act="itemauto" data-article="'+esc(a)+'">Auto</button>':'')+'</td></tr>';});
+  return h+'</tbody></table></div></div>';
 }
  
 /* ---------------- events ---------------- */
@@ -865,6 +892,13 @@ document.addEventListener('change',async e=>{
     else if(act==='cchoice'){S.up.choice[t.dataset.k]=t.value;}
     else if(act==='sheetsel'){S.up.sheetOn[t.dataset.sheet]=t.checked;render();}
     else if(act==='inc'){S.up.includeNew[t.dataset.k]=t.checked;}
+    else if(act==='itemtoggle'){
+      const a=t.dataset.article,it=t.dataset.item;
+      let cur=Core.enabledItems(a,S.articleItems,S.entries,S.itemOverride).slice();
+      cur=t.checked?[...new Set(cur.concat(it))]:cur.filter(x=>x!==it);
+      if(!cur.length){t.checked=true;return toast('Kom pokkhe ekta item rakhte hobe.');}
+      const m=clone(S.itemOverride);m[a]=ITEMS.filter(x=>cur.includes(x));await Store.setItemOverride(m);
+    }
     else if(act==='impmode'){S.imp.mode=t.value;}
     else if(act==='keepold'){S.imp.keepOld=t.checked;}
   }catch(err){console.error(err);toast('Error: '+err.message,6000);}
@@ -944,6 +978,7 @@ const actions={
     U.parsed=null;U.wb=null;U.fileName='';S.tab='status';render();
   },
   edit(t){editOrder(t.dataset.id);},
+  async itemauto(t){const m=clone(S.itemOverride);delete m[t.dataset.article];await Store.setItemOverride(m);},
   async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
   async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
   async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await Store.setArticleItems({});toast('Muche feleche');},
