@@ -617,7 +617,8 @@ const S={period:loadPeriod(),orders:[],entries:[],articleItems:{},itemOverride:{
   loaded:false, user:null, authNeeded:false};
  
 /* ---------------- storage ---------------- */
-function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Load hoy nai: '+src));document.head.appendChild(s);});}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');const t=setTimeout(()=>rej(new Error('Timeout (internet/firewall?): '+src)),20000);s.src=src;s.onload=()=>{clearTimeout(t);res();};s.onerror=()=>{clearTimeout(t);rej(new Error('Load hoy nai: '+src));};document.head.appendChild(s);});}
+function bootMsg(m){S.bootMsg=m;if(!S.loaded){const c=$('#bootmsg');if(c)c.textContent=m;}}
 const Local={
   mode:'local',mem:null,
   read(){try{const t=localStorage.getItem('ost_v1');return t?JSON.parse(t):(this.mem||{});}catch(e){return this.mem||{};}},
@@ -636,9 +637,13 @@ const FB={
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-app-compat.js');
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-auth-compat.js');
     await loadScript('https://www.gstatic.com/firebasejs/'+v+'/firebase-firestore-compat.js');
-    firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();this.cb=cb;this.d={orders:[],entries:[],articleItems:{},itemOverride:{}};
-    return new Promise(resolve=>{
-      this.auth.onAuthStateChanged(u=>{
+    bootMsg('Firebase connect hochche...');
+    firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();
+    try{this.db.settings({experimentalAutoDetectLongPolling:true,merge:true});}catch(e){}
+    this.cb=cb;this.d={orders:[],entries:[],articleItems:{},itemOverride:{}};
+    return new Promise((resolve,reject)=>{
+      const wd=setTimeout(()=>reject(new Error('Login status ashe nai (internet ba API key somossa)')),15000);
+      this.auth.onAuthStateChanged(u=>{clearTimeout(wd);
         S.user=u;
         if(!u){this.stop&&this.stop();S.authNeeded=true;S.loaded=true;resolve();render();return;}
         S.authNeeded=false;this.listen();resolve();render();
@@ -647,9 +652,10 @@ const FB={
   },
   listen(){
     const db=this.db,self=this,u=[];
-    const push=()=>{self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
-    u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Orders read error: '+e.message)));
-    u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Entries read error: '+e.message)));
+    self.got=0;const push=()=>{if(self.got!==3)return;self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
+    const fail=e=>{S.loadErr=e.code+': '+e.message;if(!S.loaded)bootMsg('Data porte parchi na: '+S.loadErr);else toast('Read error: '+e.message,8000);};
+    u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=1;push();},fail));
+    u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=2;push();},fail));
     u.push(db.collection('ost_meta').doc('articleItems').onSnapshot(s=>{self.d.articleItems=(s.exists&&s.data().map)||{};push();}));
     u.push(db.collection('ost_meta').doc('itemOverride').onSnapshot(s=>{self.d.itemOverride=(s.exists&&s.data().map)||{};push();}));
     this.stop=()=>u.forEach(f=>f());
@@ -703,7 +709,7 @@ function renderShell(){
 function render(){
   renderShell();
   const m=$('#main');
-  if(!S.loaded){m.innerHTML='<div class="card">Loading...</div>';return;}
+  if(!S.loaded){m.innerHTML='<div class="card">Loading...<div id="bootmsg" class="muted" style="margin-top:8px">'+esc(S.bootMsg||'')+'</div><div id="bootbtn"></div></div>';if(S.bootErr)bootFail();return;}
   if(S.authNeeded&&S.tab!=='set'){m.innerHTML=loginHTML();return;}
   const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
   m.innerHTML=({status:statusHTML,recv:recvHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
@@ -910,6 +916,22 @@ document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;
   const act=t.dataset.act;
   if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='button'))return; // handled by change
+  try{await actions[act]&&actions[act](t,e);}catch(err){console.error(err);toast('Error: '+err.message,6000);}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  try{
+    if(t.id==='addFile'&&t.files[0])return loadTemplate(t.files[0]);
+    if(t.id==='impFile'&&t.files[0])return loadOldStatus(t.files[0]);
+    if(t.id==='upFile'&&t.files[0])return loadReceive(t.files[0]);
+    if(t.id==='upFrom'){S.up.from=t.value;return;}
+    if(t.id==='upTo'){S.up.to=t.value;return;}
+    if(t.id==='fart'){S.fArticle=t.value;return render();}
+    if(t.id==='fper'){S.period.mode=t.value;savePeriod();return render();}
+    if(t.id==='fperFrom'){S.period.from=t.value;savePeriod();return render();}
+    if(t.id==='fperTo'){S.period.to=t.value;savePeriod();return render();}
+    const act=t.dataset&&t.dataset.act;if(!act)return;
+    if(act==='override'){const o=S.orders.find(x=>x.id===t.dataset.id);o.statusOverride=t.value||null;await Store.put('orders',[o]);}
     else if(act==='adec'){S.add.plan[+t.dataset.i].decision=t.value||null;}
     else if(act==='cchoice'){S.up.choice[t.dataset.k]=t.value;}
     else if(act==='sheetsel'){S.up.sheetOn[t.dataset.sheet]=t.checked;render();}
@@ -1059,13 +1081,22 @@ function editOrder(id){
 }
  
 /* ---------------- boot ---------------- */
+function bootFail(){
+  if(S.loaded)return;const b=$('#bootbtn');if(!b)return;
+  b.innerHTML='<div class="note w" style="margin-top:10px"><b>Data load hochche na.</b> Possible karon: Firestore rules/Database na thaka, internet/VPN, ba Firebase config er vul. Error: '+esc(S.bootMsg||'')+'</div><div class="row" style="margin-top:10px"><button class="btn" id="bfRetry">Abar try koro</button><button class="btn sec" id="bfSet">Settings (Firebase config)</button><button class="btn sec" id="bfLocal">Local mode e kholo</button></div>';
+  $('#bfRetry').onclick=()=>location.reload();
+  $('#bfSet').onclick=()=>{S.loaded=true;S.authNeeded=false;S.tab='set';render();};
+  $('#bfLocal').onclick=async()=>{try{FB.stop&&FB.stop();}catch(e){}Store=Local;S.bootErr=false;await Local.init(onData);render();};
+}
 (async function boot(){
   let cfg=null;
   try{cfg=JSON.parse(localStorage.getItem('ost_fbcfg')||'null');}catch(e){}
   if(!cfg)cfg=FIREBASE_CONFIG;
   render();
   if(cfg){
-    try{Store=FB;await FB.init(onData,cfg);}catch(e){console.error(e);Store=Local;toast('Firebase connect hoy nai ('+e.message+'). Local mode e cholchi.',7000);await Local.init(onData);}
+    // watchdog: if data never arrives, show why and give a way out
+    setTimeout(()=>{if(!S.loaded){S.bootErr=true;bootFail();}},12000);
+    try{Store=FB;await FB.init(onData,cfg);}catch(e){console.error(e);S.bootErr=true;bootMsg('Firebase connect hoy nai: '+e.message);bootFail();return;}
   }else{await Local.init(onData);}
   render();
 })();
