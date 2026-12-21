@@ -40,7 +40,7 @@ tr.ord{cursor:pointer}
 tr.ord:hover td{background:#f7fafd}
 .st{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600}
 .st.s-Received{background:var(--okbg);color:var(--ok)}.st.s-Partial{background:var(--warnbg);color:var(--warn)}.st.s-NotReceived{background:var(--badbg);color:var(--bad)}
-.neg{color:var(--bad)}.pos{color:var(--ok)}
+.short{color:var(--warn);font-weight:600}.neg{color:var(--bad)}.pos{color:var(--ok)}
 .scroll{overflow-x:auto}
 .grid{font-size:12.5px;width:auto;min-width:100%}
 .grid td,.grid th{padding:3px 7px;text-align:right;border:1px solid var(--line)}
@@ -476,7 +476,7 @@ pre{padding:10px;overflow:auto}
     ws.addRow(head);
     const border = { top: { style: 'thin', color: { argb: 'FFBFBFBF' } }, left: { style: 'thin', color: { argb: 'FFBFBFBF' } }, bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } }, right: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
     ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E79' } }; c.alignment = { horizontal: 'center', vertical: 'middle' }; c.border = border; });
-    [6, 13, 11, 11, 15, 14, 10, 9, 13].forEach((w, i) => ws.getColumn(i + 1).width = w);
+    [6, 13, 11, 11, 15, 14, 10, 9, 19].forEach((w, i) => ws.getColumn(i + 1).width = w);
     for (let c = SC0; c <= SCN; c++) ws.getColumn(c).width = 6.2;
     ws.getColumn(TOT).width = 9; ws.getColumn(REM).width = 48;
     const statusFill = { Received: 'FFC6EFCE', Partial: 'FFFFEB9C', 'Not Received': 'FFFFC7CE' };
@@ -494,33 +494,38 @@ pre{padding:10px;overflow:auto}
       for (let c = 1; c <= REM; c++) { ws.getCell(r, c).font = { bold: true }; if (c >= 7) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } }; }
       r++;
       ITEMS.forEach(it => {
-        const a = v.alloc[it], chR = r, phR = r + 1, baR = r + 2;
+        const a = v.alloc[it], chR = r, phR = r + 1, baR = r + 2, shR = r + 3;
+        const active = v.items.includes(it) || sumMap(a.ch) || sumMap(a.ph);
         ws.getCell(chR, 8).value = it;
-        ws.mergeCells(chR, 8, baR, 8);
-        ws.getCell(chR, 9).value = 'Challan Qty'; ws.getCell(phR, 9).value = 'Physical Qty'; ws.getCell(baR, 9).value = 'Balance';
+        ws.mergeCells(chR, 8, shR, 8);
+        ws.getCell(chR, 9).value = 'Challan Qty'; ws.getCell(phR, 9).value = 'Physical Qty'; ws.getCell(baR, 9).value = 'Balance'; ws.getCell(shR, 9).value = 'Short (vs Order Qty)';
         SIZES.forEach((s, i) => {
           const c = SC0 + i;
           if (a.ch[s]) ws.getCell(chR, c).value = a.ch[s];
           if (a.ph[s]) ws.getCell(phR, c).value = a.ph[s];
           const bal = (a.ph[s] || 0) - (a.ch[s] || 0);
           ws.getCell(baR, c).value = { formula: `${L(c)}${phR}-${L(c)}${chR}`, result: bal };
+          if (active) { const sh = (o.sizes[s] || 0) - (a.ph[s] || 0); ws.getCell(shR, c).value = { formula: `${L(c)}${top}-${L(c)}${phR}`, result: sh }; }
         });
         ws.getCell(chR, TOT).value = { formula: `SUM(${L(SC0)}${chR}:${L(SCN)}${chR})`, result: sumMap(a.ch) };
         ws.getCell(phR, TOT).value = { formula: `SUM(${L(SC0)}${phR}:${L(SCN)}${phR})`, result: sumMap(a.ph) };
         ws.getCell(baR, TOT).value = { formula: `SUM(${L(SC0)}${baR}:${L(SCN)}${baR})`, result: sumMap(a.ph) - sumMap(a.ch) };
+        if (active) ws.getCell(shR, TOT).value = { formula: `SUM(${L(SC0)}${shR}:${L(SCN)}${shR})`, result: sumMap(o.sizes) - sumMap(a.ph) };
         ws.getCell(chR, REM).value = a.refs.join(', ');
-        for (let k = 0; k < 3; k++) for (let c = SC0; c <= TOT; c++) { ws.getCell(chR + k, c).numFmt = k === 2 ? '#,##0;[Red]-#,##0;;' : '#,##0;-#,##0;;'; }
+        for (let k = 0; k < 4; k++) for (let c = SC0; c <= TOT; c++) { ws.getCell(chR + k, c).numFmt = k === 2 ? '#,##0;[Red]-#,##0;;' : '#,##0;-#,##0;;'; }
         ws.getCell(baR, 9).font = { italic: true };
-        r += 3;
+        ws.getCell(shR, 9).font = { bold: true, color: { argb: 'FF9C5700' } };
+        for (let c = SC0; c <= TOT; c++) { ws.getCell(shR, c).font = { bold: true, color: { argb: 'FF9C5700' } }; ws.getCell(shR, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } }; }
+        r += 4;
       });
       // merged order info cols A..F across 7 rows
-      for (let c = 1; c <= 6; c++) { ws.mergeCells(top, c, top + 6, c); ws.getCell(top, c).alignment = { vertical: 'middle', horizontal: 'center' }; }
+      for (let c = 1; c <= 6; c++) { ws.mergeCells(top, c, top + 8, c); ws.getCell(top, c).alignment = { vertical: 'middle', horizontal: 'center' }; }
       ws.getCell(top, 2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusFill[v.status] || 'FFFFFFFF' } };
       ws.getCell(top, 2).font = { bold: true };
       ws.getCell(top + 1, 8).alignment = { vertical: 'middle', horizontal: 'center' };
-      ws.getCell(top + 4, 8).alignment = { vertical: 'middle', horizontal: 'center' };
-      ws.getCell(top + 1, 8).font = { bold: true }; ws.getCell(top + 4, 8).font = { bold: true };
-      for (let rr = top; rr < top + 7; rr++) for (let c = 1; c <= REM; c++) ws.getCell(rr, c).border = border;
+      ws.getCell(top + 5, 8).alignment = { vertical: 'middle', horizontal: 'center' };
+      ws.getCell(top + 1, 8).font = { bold: true }; ws.getCell(top + 5, 8).font = { bold: true };
+      for (let rr = top; rr < top + 9; rr++) for (let c = 1; c <= REM; c++) ws.getCell(rr, c).border = border;
       for (let c = 1; c <= 6; c++) ws.getCell(top, c).font = { bold: true };
     });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REM } };
@@ -653,6 +658,7 @@ const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
 function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
 function closeModal(){const m=$('#modal');if(m)m.remove();}
 const bal=(a)=>sum(a.ph)-sum(a.ch);
+const shortHTML=n=>n>0?'<span class="short">'+fmt(n)+'</span>':'0';
 const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
  
 /* ---------------- shell ---------------- */
@@ -691,12 +697,12 @@ function statusHTML(){
   let h='<div class="chips">'+[['','All',cnt.all],['Received','Received',cnt.Received],['Partial','Partial',cnt.Partial],['Not Received','Not Received',cnt['Not Received']]].map(([k,l,n])=>'<div class="chip '+(S.fStatus===k?'on':'')+'" data-act="fstatus" data-v="'+k+'"><b>'+n+'</b>'+l+'</div>').join('')+'</div>';
   h+='<div class="card"><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn" data-act="export">Download Excel</button></div>';
   if(!S.orders.length)return h+'<div class="note">Ekhono kono order nai. "Add Orders" tab e giye ager Status file import koro ba template diye notun order add koro.</div></div>';
-  h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th></tr></thead><tbody>';
+  h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">IMEVA Short</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th><th class="n">Rubber Short</th></tr></thead><tbody>';
   rows.forEach(r=>{
     const o=r.order,a=r.alloc,open=S.open.has(o.id);
-    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td>':'<td class="n muted" colspan="3" style="text-align:center">Sheet nai</td>';
+    const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td><td class="n">'+shortHTML(sum(o.sizes)-sum(a[it].ph))+'</td>':'<td class="n muted" colspan="4" style="text-align:center">Sheet nai</td>';
     h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
-    if(open)h+='<tr><td colspan="12" class="detail">'+detailHTML(r)+'</td></tr>';
+    if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
   });
   h+='</tbody></table></div>';
   if(v.extra.length){h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+v.extra.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi article er shob order er Order Qty (size wise) puron hoye geche ba oi size e order nai. Excel e "Extra" sheet e details ache.</div>';}
@@ -712,6 +718,7 @@ function detailHTML(r){
     h+='<tr class="sep"><td class="l"><b>'+it+'</b> Challan</td>'+sizes.map(s=>'<td>'+fmt(x.ch[s])+'</td>').join('')+'<td>'+fmt(sum(x.ch))+'</td></tr>';
     h+='<tr><td class="l">'+it+' Physical</td>'+sizes.map(s=>'<td>'+fmt(x.ph[s])+'</td>').join('')+'<td>'+fmt(sum(x.ph))+'</td></tr>';
     h+='<tr><td class="l">'+it+' Balance</td>'+sizes.map(s=>{const b=(x.ph[s]||0)-(x.ch[s]||0);return '<td>'+(b?balHTML(b):'')+'</td>';}).join('')+'<td>'+balHTML(bal(x))+'</td></tr>';
+    if(r.items.includes(it)||sum(x.ch)||sum(x.ph))h+='<tr><td class="l"><b>'+it+' Short</b> (vs Order Qty)</td>'+sizes.map(s=>{const b=(o.sizes[s]||0)-(x.ph[s]||0);return '<td>'+(b>0?'<span class="short">'+fmt(b)+'</span>':'')+'</td>';}).join('')+'<td>'+shortHTML(sum(o.sizes)-sum(x.ph))+'</td></tr>';
   });
   h+='</table></div>';
   ITEMS.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
