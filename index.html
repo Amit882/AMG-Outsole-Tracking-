@@ -45,6 +45,7 @@ tr.ord:hover td{background:#f7fafd}
 .grid{font-size:12.5px;width:auto;min-width:100%}
 .grid td,.grid th{padding:3px 7px;text-align:right;border:1px solid var(--line)}
 .grid td.l,.grid th.l{text-align:left;white-space:nowrap}
+.grid td.adjc{background:#e3f0ff;box-shadow:inset 0 0 0 1px #2e75b6}.adjb{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;background:#e3f0ff;color:#1f4e79;font-size:11px;font-weight:600}
 .grid tr.h td{background:#ddebf7;font-weight:600}
 .grid tr.sep td{border-top:2px solid #9fb6cc}
 .detail{background:#fafcfe;padding:10px 14px}
@@ -395,7 +396,7 @@ pre{padding:10px;overflow:auto}
  
   function allocate(orders, entries) {
     const res = {}, extra = {};
-    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [] }; }); });
+    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [], adj: { ch: {}, ph: {} } }; }); });
     const sorted = fifoSort(orders);
     ITEMS.forEach(item => {
       const rem = {};
@@ -462,16 +463,50 @@ pre{padding:10px;overflow:auto}
     return anyPh ? 'Partial' : 'Not Received';
   }
  
-  function buildView(orders, allEntries, articleItems, override) {
+  /* manual adjustments: applied AFTER the automatic allocation.
+     adj = { id, createdAt, item, kind: 'ph'|'ch'|'both', qty, note,
+             from: {t:'order'|'extra'|'none', id|article, size}, to: {t:..., size} } */
+  function applyAdjustments(byOrder, extra, adjs) {
+    const put = (ep, item, kind, size, delta) => {
+      if (!ep || ep.t === 'none') return;
+      if (ep.t === 'order') {
+        const slot = byOrder[ep.id] && byOrder[ep.id][item]; if (!slot) return;
+        slot[kind][size] = (slot[kind][size] || 0) + delta;
+        slot.adj[kind][size] = (slot.adj[kind][size] || 0) + delta;
+        if (!slot.refs.includes('Manual adj')) slot.refs.push('Manual adj');
+      } else if (ep.t === 'extra') {
+        let b = extra.find(x => x.item === item && x.articles.includes(ep.article));
+        if (!b) { b = { item, articles: [ep.article], ch: {}, ph: {} }; extra.push(b); }
+        b[kind][size] = (b[kind][size] || 0) + delta;
+      }
+    };
+    (adjs || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).forEach(a => {
+      (a.kind === 'both' ? ['ch', 'ph'] : [a.kind]).forEach(k => {
+        put(a.from, a.item, k, a.from.size, -a.qty);
+        put(a.to, a.item, k, a.to.size, +a.qty);
+      });
+    });
+    extra.forEach(x => ['ch', 'ph'].forEach(k => Object.keys(x[k]).forEach(s => { if (!x[k][s]) delete x[k][s]; })));
+    for (let i = extra.length - 1; i >= 0; i--) if (!sumMap(extra[i].ch) && !sumMap(extra[i].ph)) extra.splice(i, 1);
+  }
+  function describeAdj(a, orders) {
+    const nm = ep => ep.t === 'order' ? (() => { const o = orders.find(x => x.id === ep.id); return o ? o.orderNo + (o.exFactory ? ' (' + o.exFactory + ')' : '') : '(order nai)'; })()
+      : ep.t === 'extra' ? 'Extra ' + ep.article : (ep === a.from ? 'Notun add' : 'Remove');
+    const kind = a.kind === 'both' ? 'Challan+Physical' : a.kind === 'ph' ? 'Physical' : 'Challan';
+    return a.item + ' ' + kind + ': ' + nm(a.from) + (a.from.t === 'none' ? '' : ' size ' + a.from.size) + ' -> ' + nm(a.to) + (a.to.t === 'none' ? '' : ' size ' + a.to.size) + ', ' + a.qty + ' pcs' + (a.note ? ' | ' + a.note : '');
+  }
+ 
+  function buildView(orders, allEntries, articleItems, override, adjs) {
     override = override || {};
     // entries of an item that is switched off for the article are ignored (they stay saved)
     const entries = allEntries.filter(e => e.articles.some(a => enabledItems(a, articleItems, allEntries, override).includes(e.item)));
     const { byOrder, extra } = allocate(orders, entries);
+    applyAdjustments(byOrder, extra, adjs);
     const rows = orders.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)).map((o, i) => {
       const items = enabledItems(o.article, articleItems, allEntries, override);
       const al = byOrder[o.id];
       const status = computeStatus(o, al, items);
-      return { order: o, sn: i + 1, alloc: al, items, manual: !!(override[o.article] && override[o.article].length), status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
+      return { order: o, sn: i + 1, alloc: al, items, manual: !!(override[o.article] && override[o.article].length), adjs: (adjs || []).filter(a => (a.from && a.from.id === o.id) || (a.to && a.to.id === o.id)), status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
     });
     return { rows, extra };
   }
@@ -502,6 +537,7 @@ pre{padding:10px;overflow:auto}
       SIZES.forEach((s, i) => { if (o.sizes[s]) ws.getCell(r, SC0 + i).value = o.sizes[s]; });
       ws.getCell(r, TOT).value = { formula: `SUM(${L(SC0)}${r}:${L(SCN)}${r})`, result: sumMap(o.sizes) };
       ws.mergeCells(r, 7, r, 9);
+      if (v.adjs && v.adjs.length) ws.getCell(r, REM).value = 'Manual adjustment: ' + v.adjs.length + ' (Adjustments sheet e dekho)';
       for (let c = 1; c <= REM; c++) { ws.getCell(r, c).font = { bold: true }; if (c >= 7) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } }; }
       r++;
       const show = v.items.length ? v.items : ITEMS;
@@ -565,6 +601,12 @@ pre{padding:10px;overflow:auto}
       });
     });
     lg.getColumn(3).width = 28; lg.getColumn(4).width = 18; lg.getColumn(5).width = 12;
+    if (opts.adjustmentTexts && opts.adjustmentTexts.length) {
+      const aj = wb.addWorksheet('Adjustments');
+      aj.addRow(['Date', 'Adjustment']); aj.getRow(1).font = { bold: true };
+      opts.adjustmentTexts.forEach(t => aj.addRow(t));
+      aj.getColumn(1).width = 12; aj.getColumn(2).width = 110;
+    }
     return wb;
   }
  
@@ -572,7 +614,7 @@ pre{padding:10px;overflow:auto}
     SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
     parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
     parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fifoSort,
-    applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens
+    applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens, describeAdj
   };
 });
  
@@ -610,7 +652,7 @@ const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const 
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
 function loadPeriod(){try{const p=JSON.parse(localStorage.getItem('ost_period')||'null');if(p&&p.mode)return p;}catch(e){}return {mode:'recent2',from:'',to:''};}
-const S={period:loadPeriod(),orders:[],entries:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+const S={period:loadPeriod(),orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
   up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
@@ -623,7 +665,7 @@ const Local={
   mode:'local',mem:null,
   read(){try{const t=localStorage.getItem('ost_v1');return t?JSON.parse(t):(this.mem||{});}catch(e){return this.mem||{};}},
   write(d){this.mem=d;try{localStorage.setItem('ost_v1',JSON.stringify(d));}catch(e){}},
-  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],articleItems:d.articleItems||{},itemOverride:d.itemOverride||{}});},
+  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],adjs:d.adj||[],articleItems:d.articleItems||{},itemOverride:d.itemOverride||{}});},
   async init(cb){this.cb=cb;this.emit();},
   async put(col,items){const d=this.read();d[col]=d[col]||[];items.forEach(it=>{const i=d[col].findIndex(x=>x.id===it.id);if(i>=0)d[col][i]=clone(it);else d[col].push(clone(it));});this.write(d);this.emit();},
   async del(col,ids){const d=this.read();d[col]=(d[col]||[]).filter(x=>!ids.includes(x.id));this.write(d);this.emit();},
@@ -640,7 +682,7 @@ const FB={
     bootMsg('Firebase connect hochche...');
     firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();
     try{this.db.settings({experimentalAutoDetectLongPolling:true,merge:true});}catch(e){}
-    this.cb=cb;this.d={orders:[],entries:[],articleItems:{},itemOverride:{}};
+    this.cb=cb;this.d={orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{}};
     return new Promise((resolve,reject)=>{
       const wd=setTimeout(()=>reject(new Error('Login status ashe nai (internet ba API key somossa)')),15000);
       this.auth.onAuthStateChanged(u=>{clearTimeout(wd);
@@ -652,10 +694,11 @@ const FB={
   },
   listen(){
     const db=this.db,self=this,u=[];
-    self.got=0;const push=()=>{if(self.got!==3)return;self.cb({orders:self.d.orders,entries:self.d.entries,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
+    self.got=0;const push=()=>{if(self.got!==3)return;self.cb({orders:self.d.orders,entries:self.d.entries,adjs:self.d.adjs,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
     const fail=e=>{S.loadErr=e.code+': '+e.message;if(!S.loaded)bootMsg('Data porte parchi na: '+S.loadErr);else toast('Read error: '+e.message,8000);};
     u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=1;push();},fail));
     u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=2;push();},fail));
+    u.push(db.collection('ost_adj').onSnapshot(s=>{self.d.adjs=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Adjustment read error: '+e.message,6000)));
     u.push(db.collection('ost_meta').doc('articleItems').onSnapshot(s=>{self.d.articleItems=(s.exists&&s.data().map)||{};push();}));
     u.push(db.collection('ost_meta').doc('itemOverride').onSnapshot(s=>{self.d.itemOverride=(s.exists&&s.data().map)||{};push();}));
     this.stop=()=>u.forEach(f=>f());
@@ -668,7 +711,7 @@ const FB={
   async setItemOverride(m){await this.db.collection('ost_meta').doc('itemOverride').set({map:m});}
 };
 let Store=Local;
-function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articleItems;S.itemOverride=d.itemOverride||{};S.loaded=true;render();}
+function onData(d){S.orders=d.orders;S.entries=d.entries;S.adjs=d.adjs||[];S.articleItems=d.articleItems;S.itemOverride=d.itemOverride||{};S.loaded=true;render();}
  
 /* ---------------- helpers ---------------- */
 let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
@@ -689,7 +732,7 @@ function visibleRows(v){
     if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
     return true;});
 }
-function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride);}
+function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride,S.adjs);}
 const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
 function savePeriod(){try{localStorage.setItem('ost_period',JSON.stringify(S.period));}catch(e){}}
 function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
@@ -738,7 +781,7 @@ function statusHTML(){
   rows.forEach(r=>{
     const o=r.order,a=r.alloc,open=S.open.has(o.id);
     const cell=it=>r.items.includes(it)||sum(a[it].ch)||sum(a[it].ph)?'<td class="n">'+fmt(sum(a[it].ch))+'</td><td class="n">'+fmt(sum(a[it].ph))+'</td><td class="n">'+balHTML(bal(a[it]))+'</td><td class="n">'+shortHTML(sum(o.sizes)-sum(a[it].ph))+'</td>':'<td class="n muted" colspan="4" style="text-align:center">'+(r.manual?'Use hoy na':'Sheet nai')+'</td>';
-    h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
+    h+='<tr class="ord" data-act="toggle" data-id="'+o.id+'"><td>'+r.sn+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span>'+(o.statusOverride?'<span class="tag">manual</span>':'')+'</td><td>'+esc(o.article)+'</td><td>'+esc(o.orderNo)+(r.adjs.length?'<span class="adjb" title="Manual adjustment ache">adj</span>':'')+'</td><td class="n">'+fmt(o.shoeQty)+'</td><td>'+dmy(o.exFactory)+'</td>'+cell('IMEVA')+cell('Rubber')+'</tr>';
     if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
   });
   h+='</tbody></table></div>';
@@ -758,6 +801,7 @@ function statusHTML(){
   }
   return h+'</div>';
 }
+function adjCell(x,k,s){const ad=x.adj&&x.adj[k][s];return '<td'+(ad?' class="adjc" title="Manual adj '+(ad>0?'+':'')+ad+'"':'')+'>'+fmt(x[k][s])+'</td>';}
 function detailHTML(r){
   const o=r.order,a=r.alloc;
   const sizes=SIZES.filter(s=>o.sizes[s]||ITEMS.some(it=>a[it].ch[s]||a[it].ph[s]));
@@ -766,15 +810,16 @@ function detailHTML(r){
   const show=r.items.length?r.items:ITEMS;
   show.forEach(it=>{
     const x=a[it];
-    h+='<tr class="sep"><td class="l"><b>'+it+'</b> Challan</td>'+sizes.map(s=>'<td>'+fmt(x.ch[s])+'</td>').join('')+'<td>'+fmt(sum(x.ch))+'</td></tr>';
-    h+='<tr><td class="l">'+it+' Physical</td>'+sizes.map(s=>'<td>'+fmt(x.ph[s])+'</td>').join('')+'<td>'+fmt(sum(x.ph))+'</td></tr>';
+    h+='<tr class="sep"><td class="l"><b>'+it+'</b> Challan</td>'+sizes.map(s=>adjCell(x,'ch',s)).join('')+'<td>'+fmt(sum(x.ch))+'</td></tr>';
+    h+='<tr><td class="l">'+it+' Physical</td>'+sizes.map(s=>adjCell(x,'ph',s)).join('')+'<td>'+fmt(sum(x.ph))+'</td></tr>';
     h+='<tr><td class="l">'+it+' Balance</td>'+sizes.map(s=>{const b=(x.ph[s]||0)-(x.ch[s]||0);return '<td>'+(b?balHTML(b):'')+'</td>';}).join('')+'<td>'+balHTML(bal(x))+'</td></tr>';
     h+='<tr><td class="l"><b>'+it+' Short</b> (vs Order Qty)</td>'+sizes.map(s=>{const b=(o.sizes[s]||0)-(x.ph[s]||0);return '<td>'+(b>0?'<span class="short">'+fmt(b)+'</span>':'')+'</td>';}).join('')+'<td>'+shortHTML(sum(o.sizes)-sum(x.ph))+'</td></tr>';
   });
   h+='</table></div>';
   show.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
+  if(r.adjs.length)h+='<div class="note" style="margin-top:8px"><b>Manual adjustment:</b><br>'+r.adjs.map(a=>esc(Core.describeAdj(a,S.orders))+' <a href="#" data-act="deladj" data-id="'+a.id+'">[delete]</a>').join('<br>')+'</div>';
   h+='<div class="row" style="margin-top:10px"><span><b>Article '+esc(o.article)+' e use hoy:</b> '+ITEMS.map(it=>'<label style="margin-left:8px"><input type="checkbox" data-act="itemtoggle" data-article="'+esc(o.article)+'" data-item="'+it+'" '+(r.items.includes(it)?'checked':'')+'> '+it+(it==='IMEVA'?' (Midsole)':' (Outsole)')+'</label>').join('')+'</span></div>';
-  h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn sec sm" data-act="closeorder" data-id="'+o.id+'">Close this order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
+  h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sm" data-act="adjust" data-id="'+o.id+'">Manual adjust</button><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn sec sm" data-act="closeorder" data-id="'+o.id+'">Close this order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
   return h;
 }
  
@@ -865,6 +910,52 @@ function recvHTML(){
   return h;
 }
  
+/* ---------------- MANUAL ADJUST ---------------- */
+function openAdjust(orderId){
+  const base=S.orders.find(o=>o.id===orderId);if(!base)return;
+  const art=base.article,v=getView();
+  const rows=v.rows.filter(r=>r.order.article===art).sort((a,b)=>(a.order.exFactory||'').localeCompare(b.order.exFactory||''));
+  const items=(rows.find(r=>r.order.id===orderId).items.length?rows.find(r=>r.order.id===orderId).items:ITEMS);
+  const ordOpt=sel=>rows.map(r=>'<option value="o:'+r.order.id+'" '+(sel===r.order.id?'selected':'')+'>'+esc(r.order.orderNo)+' | Ex-F '+dmy(r.order.exFactory)+(r.order.closed?' | closed':'')+'</option>').join('');
+  const other=(rows.find(r=>r.order.id!==orderId)||{order:{}}).order.id;
+  const szOpt=SIZES.map(z=>'<option value="'+z+'">'+z+'</option>').join('');
+  const h='<h2>Manual adjust, Article '+esc(art)+'</h2><p class="hint">Ekta jaygar qty onno jaygay niye jao. Size o bodlano jay (jemon 9 theke 9H). Auto hishab er por eta add/minus hoy, tai notun challan upload korleo ei adjustment thakbe.</p>'
+   +'<div class="row" style="gap:12px;flex-wrap:wrap"><label>Item <select id="adItem">'+items.map(i=>'<option>'+i+'</option>').join('')+'</select></label>'
+   +'<label>Kon qty <select id="adKind"><option value="ph">Physical (Received)</option><option value="ch">Challan</option><option value="both">Duto-i</option></select></label></div>'
+   +'<div class="row" style="gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">'
+   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kotha theke (From)</b></legend><select id="adFromT"><option value="n">Notun add (kothaw theke na)</option><option value="x">Extra (kono order e boshe nai)</option>'+ordOpt(orderId)+'</select> <label>Size <select id="adFromS">'+szOpt+'</select></label></fieldset>'
+   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kothay (To)</b></legend><select id="adToT"><option value="n">Remove (kothaw jabe na)</option><option value="x">Extra</option>'+ordOpt(other)+'</select> <label>Size <select id="adToS">'+szOpt+'</select></label></fieldset></div>'
+   +'<div class="row" style="gap:12px;margin-top:12px"><label>Qty <input id="adQty" type="number" min="1" style="width:100px"></label><label style="flex:1">Note <input id="adNote" style="width:100%" placeholder="keno (optional)"></label></div>'
+   +'<div id="adPrev" class="note" style="margin-top:12px"></div>'
+   +'<div class="row" style="margin-top:14px"><button class="btn" id="adGo">Save</button><button class="btn sec" id="adNo">Cancel</button></div>';
+  modal(h);
+  const ep=(tid,sid)=>{const t=$(tid).value,sz=$(sid).value;return t==='n'?{t:'none'}:t==='x'?{t:'extra',article:art,size:sz}:{t:'order',id:t.slice(2),size:sz};};
+  const cur=(e,item,kind)=>{ if(e.t==='none')return null;
+    if(e.t==='extra'){const b=v.extra.filter(x=>x.item===item&&x.articles.includes(art));return b.reduce((t,x)=>t+(x[kind][e.size]||0),0);}
+    const r=rows.find(x=>x.order.id===e.id);return r?(r.alloc[item][kind][e.size]||0):0;};
+  const upd=()=>{
+    $('#adFromS').style.visibility=$('#adFromT').value==='n'?'hidden':'visible';$('#adToS').style.visibility=$('#adToT').value==='n'?'hidden':'visible';
+    const item=$('#adItem').value,k=$('#adKind').value,q=+$('#adQty').value||0,f=ep('#adFromT','#adFromS'),t=ep('#adToT','#adToS');
+    const kinds=k==='both'?['ph','ch']:[k],lab={ph:'Physical',ch:'Challan'};let p='';
+    kinds.forEach(kk=>{const a=cur(f,item,kk),b=cur(t,item,kk);
+      if(a!==null)p+='From '+lab[kk]+': '+fmt(a)+' -> <b>'+fmt(a-q)+'</b>'+(a-q<0?' <span class="short">(minus hobe)</span>':'')+'<br>';
+      if(b!==null)p+='To '+lab[kk]+': '+fmt(b)+' -> <b>'+fmt(b+q)+'</b><br>';});
+    $('#adPrev').innerHTML=p||'Qty din.';
+  };
+  $('#modal').addEventListener('input',upd);$('#modal').addEventListener('change',upd);upd();
+  $('#adNo').onclick=closeModal;
+  $('#adGo').onclick=async()=>{
+    const q=Math.round(+$('#adQty').value||0),f=ep('#adFromT','#adFromS'),t=ep('#adToT','#adToS'),item=$('#adItem').value,k=$('#adKind').value;
+    if(q<=0)return toast('Qty dao (1 ba tar beshi).');
+    if(f.t==='none'&&t.t==='none')return toast('From ar To duto-i faka hole kichu hobe na.');
+    if(f.t===t.t&&f.size===t.size&&f.id===t.id)return toast('From ar To ek-i jayga.');
+    const neg=(k==='both'?['ph','ch']:[k]).some(kk=>{const a=cur(f,item,kk);return a!==null&&a-q<0;});
+    if(neg&&!confirm('From jaygay eto qty nai, minus hoye jabe. Tobuo save korbo?'))return;
+    const a={id:'adj'+Date.now()+Math.floor(Math.random()*1000),createdAt:Date.now(),item,kind:k,qty:q,note:$('#adNote').value.trim(),from:f,to:t};
+    await Store.put('adj',[a]);closeModal();toast('Adjustment save hoyeche.');
+  };
+}
+ 
 /* ---------------- CLOSED ---------------- */
 function shortOf(r){return (r.items.length?r.items:ITEMS).reduce((t,it)=>t+Math.max(0,sum(r.order.sizes)-sum(r.alloc[it].ph)),0);}
 function closedHTML(){
@@ -901,7 +992,11 @@ function logHTML(){
   const list=S.entries.filter(e=>!q||[e.challanNo,e.sheet,e.articles.join(' ')].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.adate.localeCompare(a.adate)||String(a.challanNo).localeCompare(String(b.challanNo)));
   let h='<div class="card"><h2>Challan Log ('+S.entries.length+')</h2><p class="hint">Je challan gulo add hoyeche. Vul hole delete korle ar auto allocate hobe na.</p><div class="row" style="margin-bottom:10px"><input id="lq" placeholder="Search challan / sheet / article" value="'+esc(S.logQ)+'" style="min-width:260px"></div><div class="scroll"><table><thead><tr><th>Item</th><th>Article</th><th>Sheet</th><th>Challan</th><th>A.Date</th><th>PO-NO</th><th class="n">Challan Qty</th><th class="n">Received</th><th></th></tr></thead><tbody>';
   list.forEach(e=>{h+='<tr><td>'+e.item+'</td><td>'+esc(e.articles.join('+'))+'</td><td>'+esc(e.sheet)+'</td><td>'+esc(e.challanNo)+'</td><td>'+dmy(e.adate)+'</td><td>'+esc(Core.poTokens(e.po).join(', '))+'</td><td class="n">'+fmt(sum(e.inv))+'</td><td class="n">'+fmt(sum(e.good))+'</td><td><button class="btn red sm" data-act="delentry" data-id="'+e.id+'">Delete</button></td></tr>';});
-  return h+'</tbody></table></div></div>';
+  h+='</tbody></table></div></div>';
+  h+='<div class="card"><h2>Manual adjustments ('+S.adjs.length+')</h2><p class="hint">Order detail e "Manual adjust" diye kora. Delete korle ager hishab phire ashbe.</p>';
+  if(!S.adjs.length)return h+'<div class="note">Kono manual adjustment nai.</div></div>';
+  h+=S.adjs.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(a=>'<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="muted">'+dmy(new Date(a.createdAt||0).toISOString().slice(0,10))+'</span> &nbsp;'+esc(Core.describeAdj(a,S.orders))+' <button class="btn red sm" data-act="deladj" data-id="'+a.id+'" style="margin-left:8px">Delete</button></div>').join('');
+  return h+'</div>';
 }
  
 /* ---------------- SETTINGS ---------------- */
@@ -998,7 +1093,8 @@ const actions={
     const arts=new Set(rows.map(r=>r.order.article));
     const sub={rows:rows,extra:v.extra.filter(x=>x.articles.some(a=>arts.has(a)))};
     const ent=S.entries.filter(e=>e.articles.some(a=>arts.has(a)));
-    const wb=await Core.buildExport(ExcelJS,sub,ent,{renumber:true});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
+    const adjT=S.adjs.filter(a=>rows.some(r=>(a.from&&a.from.id===r.order.id)||(a.to&&a.to.id===r.order.id)||a.from.t==='extra'||a.to.t==='extra')).map(a=>[dmy(new Date(a.createdAt||0).toISOString().slice(0,10)),Core.describeAdj(a,S.orders)]);
+    const wb=await Core.buildExport(ExcelJS,sub,ent,{renumber:true,adjustmentTexts:adjT});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
   async tpl(){const wb=await Core.buildTemplate(ExcelJS);dl(await wb.xlsx.writeBuffer(),'Outsole_New_Orders_Template.xlsx');},
   canceladd(){S.add={fileName:'',plan:null,errors:[]};render();},
   cancelimp(){S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};render();},
@@ -1063,6 +1159,8 @@ const actions={
   async reopenship(t){const d=t.dataset.d;const list=S.orders.filter(o=>o.closed&&(o.exFactory||'-')===d).map(o=>Object.assign(clone(o),{closed:false,closedAt:null}));await Store.put('orders',list);toast(list.length+' ta order open hoyeche.');},
   async itemauto(t){const m=clone(S.itemOverride);delete m[t.dataset.article];await Store.setItemOverride(m);},
   async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
+  adjust(t){openAdjust(t.dataset.id);},
+  async deladj(t,e){e&&e.preventDefault&&e.preventDefault();const a=S.adjs.find(x=>x.id===t.dataset.id);if(!a||!confirm('Ei adjustment delete korbo?\n'+Core.describeAdj(a,S.orders)))return;await Store.del('adj',[a.id]);toast('Adjustment delete hoyeche.');},
   async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
   async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await Store.setArticleItems({});toast('Muche feleche');},
   async clearorders(){if(!confirm('Shob order muche jabe. Thik ache?'))return;await Store.del('orders',S.orders.map(e=>e.id));toast('Muche feleche');},
