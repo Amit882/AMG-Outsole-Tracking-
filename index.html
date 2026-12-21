@@ -71,7 +71,7 @@ pre{padding:10px;overflow:auto}
 </head>
 <body>
 <header>
-  <h1>Outsole Status Tracker</h1>
+  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v22-Dec-b</span></h1>
   <span class="badge" id="mode"></span>
   <span class="sp"></span>
   <span id="who" class="badge hide"></span>
@@ -750,6 +750,12 @@ function renderShell(){
   $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+(k==='closed'&&S.orders.some(o=>o.closed)?' ('+S.orders.filter(o=>o.closed).length+')':'')+'</button>').join('');
 }
 function render(){
+  try{renderInner();}catch(err){console.error(err);showFatal('Render error: '+(err&&err.stack||err));}
+}
+function showFatal(msg){const m=document.getElementById('main');if(m)m.innerHTML='<div class="card"><h2 style="color:#b3261e">Page e error hoyeche</h2><p>Ei lekha ta copy kore (ba screenshot nie) amake pathao:</p><pre style="white-space:pre-wrap;font-size:12px;background:#fde3e1;padding:10px;border-radius:6px">'+String(msg).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</pre><button class="btn" onclick="location.reload()">Reload</button></div>';}
+window.addEventListener('error',e=>{if(!window.__booted)showFatal('Script error: '+e.message+' ('+(e.filename||'').split('/').pop()+':'+e.lineno+')');});
+window.addEventListener('unhandledrejection',e=>{if(!window.__booted)showFatal('Promise error: '+(e.reason&&e.reason.stack||e.reason));});
+function renderInner(){
   renderShell();
   const m=$('#main');
   if(!S.loaded){m.innerHTML='<div class="card">Loading...<div id="bootmsg" class="muted" style="margin-top:8px">'+esc(S.bootMsg||'')+'</div><div id="bootbtn"></div></div>';if(S.bootErr)bootFail();return;}
@@ -1006,6 +1012,22 @@ function openAdjust(orderId){
     const neg=(k==='both'?['ph','ch']:[k]).some(kk=>{const a=cur(f,item,kk);return a!==null&&a-q<0;});
     if(neg&&!confirm('From jaygay eto qty nai, minus hoye jabe. Tobuo save korbo?'))return;
     const a={id:'adj'+Date.now()+Math.floor(Math.random()*1000),createdAt:Date.now(),item,kind:k,qty:q,note:$('#adNote').value.trim(),from:f,to:t};
+    await Store.put('adj',[a]);closeModal();toast('Adjustment save hoyeche.');
+  };
+}
+ 
+/* ---------------- CLOSED ---------------- */
+function shortOf(r){return (r.items.length?r.items:ITEMS).reduce((t,it)=>t+Math.max(0,sum(r.order.sizes)-sum(r.alloc[it].ph)),0);}
+function closedHTML(){
+  const v=getView(),rows=v.rows.filter(r=>r.order.closed);
+  let h='<div class="card"><h2>Closed order / shipment</h2><p class="hint">Close kora order Status, Excel ar onno kothaw dekhay na ar notun challan oi order e boshe na. Vul hole ekhan theke abar Open koro.</p>';
+  if(!rows.length)return h+'<div class="note">Kono order closed nai.</div></div>';
+  const g={};rows.forEach(r=>{(g[r.order.exFactory||'-']=g[r.order.exFactory||'-']||[]).push(r);});
+  Object.keys(g).sort().forEach(d=>{
+    h+='<h2 style="margin:14px 0 6px;font-size:14px">Ex-Factory '+dmy(d)+' <button class="btn sec sm" data-act="reopenship" data-d="'+esc(d)+'" style="margin-left:8px">Shob open koro</button></h2><div class="scroll"><table><thead><tr><th>Article</th><th>Order No</th><th class="n">Order Qty</th><th>Final status</th><th class="n">Short</th><th>Closed</th><th></th></tr></thead><tbody>';
+    g[d].forEach(r=>{h+='<tr><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+'</td><td class="n">'+fmt(sum(r.order.sizes))+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span></td><td class="n">'+shortHTML(shortOf(r))+'</td><td class="muted">'+(r.order.closedAt?dmy(new Date(r.order.closedAt).toISOString().slice(0,10)):'')+'</td><td><button class="btn sec sm" data-act="reopen" data-id="'+r.order.id+'">Open koro</button></td></tr>';});
+    h+='</tbody></table></div>';
+  });
   return h+'</div>';
 }
  
@@ -1243,6 +1265,7 @@ function bootFail(){
   $('#bfLocal').onclick=async()=>{try{FB.stop&&FB.stop();}catch(e){}Store=Local;S.bootErr=false;await Local.init(onData);render();};
 }
 (async function boot(){
+  setTimeout(()=>{window.__booted=true;},20000);
   let cfg=null;
   try{cfg=JSON.parse(localStorage.getItem('ost_fbcfg')||'null');}catch(e){}
   if(!cfg)cfg=FIREBASE_CONFIG;
