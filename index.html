@@ -403,11 +403,13 @@ pre{padding:10px;overflow:auto}
       const ents = entries.filter(e => e.item === item && e.active !== false)
         .sort((a, b) => a.adate.localeCompare(b.adate) || (a.addedAt || 0) - (b.addedAt || 0) || (a.row || 0) - (b.row || 0));
       ents.forEach(e => {
-        let elig = sorted.filter(o => e.articles.includes(o.article));
+        // closed orders only accept challans that were already in the system when the order was closed
+        let elig = sorted.filter(o => e.articles.includes(o.article) && (!o.closed || (e.addedAt || 0) <= (o.closedAt || 0)));
         if (!elig.length) return;
-        // PO-NO priority: if the challan lists PO numbers that match our orders, only those orders get it
+        // PO-NO priority: orders whose Order No is listed on the challan come first,
+        // whatever is left continues by FIFO (earliest Ex-Factory) over the rest of the article's orders
         const pos = poTokens(e.po);
-        if (pos.length) { const m = elig.filter(o => pos.includes(o.orderNo)); if (m.length) elig = m; }
+        if (pos.length) { const m = elig.filter(o => pos.includes(o.orderNo)); if (m.length) elig = m.concat(elig.filter(o => !m.includes(o))); }
         [['ch', e.inv], ['ph', e.good]].forEach(([kind, src]) => {
           SIZES.forEach(s => {
             let q = (src && src[s]) || 0; if (q <= 0) return;
@@ -675,7 +677,7 @@ function inPeriod(o){
 }
 function visibleRows(v){
   const q=S.q.trim().toLowerCase();
-  return v.rows.filter(r=>inPeriod(r.order)).filter(r=>{
+  return v.rows.filter(r=>!r.order.closed).filter(r=>inPeriod(r.order)).filter(r=>{
     if(S.fStatus&&r.status!==S.fStatus)return false;
     if(S.fArticle&&r.order.article!==S.fArticle)return false;
     if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
@@ -691,12 +693,12 @@ const shortHTML=n=>n>0?'<span class="short">'+fmt(n)+'</span>':'0';
 const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
  
 /* ---------------- shell ---------------- */
-const TABS=[['status','Status'],['recv','Update Receipts'],['add','Add Orders'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
+const TABS=[['status','Status'],['recv','Update Receipts'],['add','Add Orders'],['closed','Closed'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
 function renderShell(){
   $('#mode').textContent=Store.mode==='firebase'?'Firebase: connected':'Local mode (data ei browser e)';
   const w=$('#who'),so=$('#signout');
   if(S.user){w.textContent=S.user.email;w.classList.remove('hide');so.classList.remove('hide');}else{w.classList.add('hide');so.classList.add('hide');}
-  $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+'</button>').join('');
+  $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+(k==='closed'&&S.orders.some(o=>o.closed)?' ('+S.orders.filter(o=>o.closed).length+')':'')+'</button>').join('');
 }
 function render(){
   renderShell();
@@ -704,7 +706,7 @@ function render(){
   if(!S.loaded){m.innerHTML='<div class="card">Loading...</div>';return;}
   if(S.authNeeded&&S.tab!=='set'){m.innerHTML=loginHTML();return;}
   const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
-  m.innerHTML=({status:statusHTML,recv:recvHTML,add:addHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
+  m.innerHTML=({status:statusHTML,recv:recvHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
   if(keep!=null){const q=$('#q');if(q){q.focus();q.setSelectionRange(keep,keep);}}
   const lq=document.activeElement;
 }
@@ -715,14 +717,16 @@ function loginHTML(){return '<div class="card login"><h2>Sign in</h2><p class="h
 /* ---------------- STATUS ---------------- */
 function statusHTML(){
   const v=getView();
-  const inP=v.rows.filter(r=>inPeriod(r.order)),hid=v.rows.filter(r=>!inPeriod(r.order));
+  const openRows=v.rows.filter(r=>!r.order.closed),closedN=v.rows.length-openRows.length;
+  const inP=openRows.filter(r=>inPeriod(r.order)),hid=openRows.filter(r=>!inPeriod(r.order));
   const cnt={all:inP.length,Received:0,Partial:0,'Not Received':0};inP.forEach(r=>cnt[r.status]++);
   const arts=[...new Set(inP.map(r=>r.order.article))].sort();
   if(S.fArticle&&!arts.includes(S.fArticle))S.fArticle='';
   const rows=visibleRows(v);
   let h='<div class="chips">'+[['','All',cnt.all],['Received','Received',cnt.Received],['Partial','Partial',cnt.Partial],['Not Received','Not Received',cnt['Not Received']]].map(([k,l,n])=>'<div class="chip '+(S.fStatus===k?'on':'')+'" data-act="fstatus" data-v="'+k+'"><b>'+n+'</b>'+l+'</div>').join('')+'</div>';
-  h+='<div class="card"><div class="row" style="margin-bottom:10px"><label>Period (Ex-Factory): <select id="fper">'+PERIODS.map(([k,l])=>'<option value="'+k+'" '+(S.period.mode===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(S.period.mode==='custom'?'<input type="date" id="fperFrom" value="'+esc(S.period.from)+'"> <span>theke</span> <input type="date" id="fperTo" value="'+esc(S.period.to)+'">':'')+'</div><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn" data-act="export">Download Excel ('+rows.length+' order)</button></div>'
-    +(hid.length?'<div class="note" style="margin:0 0 10px">'+hid.length+' ta order hide kora ('+(S.period.mode==='custom'?'range er baire':'Ex-Factory '+dmy(periodCutoff())+' er age')+').'+(()=>{const pend=hid.filter(r=>r.status!=='Received').length;return pend?' <b>Er moddhe '+pend+' ta Not Received / Partial.</b>':'';})()+' <a href="#" data-act="showall">Shob dekhao</a></div>':'');
+  h+='<div class="card"><div class="row" style="margin-bottom:10px"><label>Period (Ex-Factory): <select id="fper">'+PERIODS.map(([k,l])=>'<option value="'+k+'" '+(S.period.mode===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(S.period.mode==='custom'?'<input type="date" id="fperFrom" value="'+esc(S.period.from)+'"> <span>theke</span> <input type="date" id="fperTo" value="'+esc(S.period.to)+'">':'')+'</div><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn sec" data-act="closeship">Shipment close</button><button class="btn" data-act="export">Download Excel ('+rows.length+' order)</button></div>'
+    +(hid.length?'<div class="note" style="margin:0 0 10px">'+hid.length+' ta order hide kora ('+(S.period.mode==='custom'?'range er baire':'Ex-Factory '+dmy(periodCutoff())+' er age')+').'+(()=>{const pend=hid.filter(r=>r.status!=='Received').length;return pend?' <b>Er moddhe '+pend+' ta Not Received / Partial.</b>':'';})()+' <a href="#" data-act="showall">Shob dekhao</a></div>':'')
+    +(closedN?'<div class="muted" style="margin:0 0 10px">'+closedN+' ta order closed (hide kora). "Closed" tab e dekhte ba abar open korte paro.</div>':'');
   if(!S.orders.length)return h+'<div class="note">Ekhono kono order nai. "Add Orders" tab e giye ager Status file import koro ba template diye notun order add koro.</div></div>';
   h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">IMEVA Short</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th><th class="n">Rubber Short</th></tr></thead><tbody>';
   rows.forEach(r=>{
@@ -732,7 +736,8 @@ function statusHTML(){
     if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
   });
   h+='</tbody></table></div>';
-  if(v.extra.length){h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+v.extra.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi article er shob order er Order Qty (size wise) puron hoye geche ba oi size e order nai. Excel e "Extra" sheet e details ache.</div>';}
+  const visArts=new Set(inP.map(r=>r.order.article));const extraV=v.extra.filter(x=>x.articles.some(a=>visArts.has(a)));
+  if(extraV.length){h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+extraV.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi article er shob order er Order Qty (size wise) puron hoye geche ba oi size e order nai. Excel e "Extra" sheet e details ache.</div>';}
   return h+'</div>';
 }
 function detailHTML(r){
@@ -751,7 +756,7 @@ function detailHTML(r){
   h+='</table></div>';
   show.forEach(it=>{if(a[it].refs.length)h+='<div style="margin-top:6px"><b>'+it+' challan:</b> '+esc(a[it].refs.join(', '))+'</div>';});
   h+='<div class="row" style="margin-top:10px"><span><b>Article '+esc(o.article)+' e use hoy:</b> '+ITEMS.map(it=>'<label style="margin-left:8px"><input type="checkbox" data-act="itemtoggle" data-article="'+esc(o.article)+'" data-item="'+it+'" '+(r.items.includes(it)?'checked':'')+'> '+it+(it==='IMEVA'?' (Midsole)':' (Outsole)')+'</label>').join('')+'</span></div>';
-  h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
+  h+='<div class="row" style="margin-top:10px"><label>Status: <select data-act="override" data-id="'+o.id+'">'+['','Not Received','Partial','Received'].map(v=>'<option value="'+v+'" '+((o.statusOverride||'')===v?'selected':'')+'>'+(v||'Auto (ami calculate korbo)')+'</option>').join('')+'</select></label><button class="btn sec sm" data-act="edit" data-id="'+o.id+'">Edit order</button><button class="btn sec sm" data-act="closeorder" data-id="'+o.id+'">Close this order</button><button class="btn red sm" data-act="delorder" data-id="'+o.id+'">Delete order</button></div>';
   return h;
 }
  
@@ -799,7 +804,7 @@ function poNote(l){
   const t=Core.poTokens(l.po);if(!t.length)return '';
   const ords=S.orders.filter(o=>l.articles.includes(o.article)).map(o=>o.orderNo);
   const hit=t.filter(x=>ords.includes(x));
-  return hit.length?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO → '+esc(hit.join(', '))+(t.length>hit.length?' (baki '+(t.length-hit.length)+' ta onno PO, Extra)':'')+'</span>'
+  return hit.length?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO → '+esc(hit.join(', '))+(t.length>hit.length?' (baki '+(t.length-hit.length)+' ta onno PO, baki ta article FIFO)':'')+'</span>'
                    :'<span class="tag">PO-NO mile nai: '+esc(t.join(', '))+' (article wise FIFO)</span>';
 }
 function selectedLines(){
@@ -842,9 +847,24 @@ function recvHTML(){
   return h;
 }
  
+/* ---------------- CLOSED ---------------- */
+function shortOf(r){return (r.items.length?r.items:ITEMS).reduce((t,it)=>t+Math.max(0,sum(r.order.sizes)-sum(r.alloc[it].ph)),0);}
+function closedHTML(){
+  const v=getView(),rows=v.rows.filter(r=>r.order.closed);
+  let h='<div class="card"><h2>Closed order / shipment</h2><p class="hint">Close kora order Status, Excel ar onno kothaw dekhay na ar notun challan oi order e boshe na. Vul hole ekhan theke abar Open koro.</p>';
+  if(!rows.length)return h+'<div class="note">Kono order closed nai.</div></div>';
+  const g={};rows.forEach(r=>{(g[r.order.exFactory||'-']=g[r.order.exFactory||'-']||[]).push(r);});
+  Object.keys(g).sort().forEach(d=>{
+    h+='<h2 style="margin:14px 0 6px;font-size:14px">Ex-Factory '+dmy(d)+' <button class="btn sec sm" data-act="reopenship" data-d="'+esc(d)+'" style="margin-left:8px">Shob open koro</button></h2><div class="scroll"><table><thead><tr><th>Article</th><th>Order No</th><th class="n">Order Qty</th><th>Final status</th><th class="n">Short</th><th>Closed</th><th></th></tr></thead><tbody>';
+    g[d].forEach(r=>{h+='<tr><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+'</td><td class="n">'+fmt(sum(r.order.sizes))+'</td><td><span class="st s-'+r.status.replace(' ','')+'">'+r.status+'</span></td><td class="n">'+shortHTML(shortOf(r))+'</td><td class="muted">'+(r.order.closedAt?dmy(new Date(r.order.closedAt).toISOString().slice(0,10)):'')+'</td><td><button class="btn sec sm" data-act="reopen" data-id="'+r.order.id+'">Open koro</button></td></tr>';});
+    h+='</tbody></table></div>';
+  });
+  return h+'</div>';
+}
+ 
 /* ---------------- COMPARE ---------------- */
 function cmpHTML(){
-  const v=getView(),withOld=v.rows.filter(r=>r.order.old&&Object.keys(r.order.old).length);
+  const v=getView(),withOld=v.rows.filter(r=>!r.order.closed&&r.order.old&&Object.keys(r.order.old).length);
   let h='<div class="card"><h2>Ager Excel file vs notun hishab</h2><p class="hint">Ager file e ek article er shob challan ek order e boshano chilo. Ekhon size wise FIFO (Ex-Factory date jar age, shei order age) hoy ar Order Qty er beshi boshe na, beshi ta "Extra" e jay. Tai kichu number alada hote pare.</p>';
   if(!withOld.length)return h+'<div class="note">Ager file import kora nai ba "compare er jonno rakho" tick kora chilo na.</div></div>';
   h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Article</th><th>Order No</th><th>Item</th><th class="n">Ager Challan</th><th class="n">Notun Challan</th><th class="n">Ager Physical</th><th class="n">Notun Physical</th><th>Challan no (ager Remarks)</th></tr></thead><tbody>';
@@ -890,22 +910,6 @@ document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;
   const act=t.dataset.act;
   if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='button'))return; // handled by change
-  try{await actions[act]&&actions[act](t,e);}catch(err){console.error(err);toast('Error: '+err.message,6000);}
-});
-document.addEventListener('change',async e=>{
-  const t=e.target;
-  try{
-    if(t.id==='addFile'&&t.files[0])return loadTemplate(t.files[0]);
-    if(t.id==='impFile'&&t.files[0])return loadOldStatus(t.files[0]);
-    if(t.id==='upFile'&&t.files[0])return loadReceive(t.files[0]);
-    if(t.id==='upFrom'){S.up.from=t.value;return;}
-    if(t.id==='upTo'){S.up.to=t.value;return;}
-    if(t.id==='fart'){S.fArticle=t.value;return render();}
-    if(t.id==='fper'){S.period.mode=t.value;savePeriod();return render();}
-    if(t.id==='fperFrom'){S.period.from=t.value;savePeriod();return render();}
-    if(t.id==='fperTo'){S.period.to=t.value;savePeriod();return render();}
-    const act=t.dataset&&t.dataset.act;if(!act)return;
-    if(act==='override'){const o=S.orders.find(x=>x.id===t.dataset.id);o.statusOverride=t.value||null;await Store.put('orders',[o]);}
     else if(act==='adec'){S.add.plan[+t.dataset.i].decision=t.value||null;}
     else if(act==='cchoice'){S.up.choice[t.dataset.k]=t.value;}
     else if(act==='sheetsel'){S.up.sheetOn[t.dataset.sheet]=t.checked;render();}
@@ -1002,6 +1006,27 @@ const actions={
     U.parsed=null;U.wb=null;U.fileName='';S.tab='status';render();
   },
   edit(t){editOrder(t.dataset.id);},
+  closeorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);const r=getView().rows.find(x=>x.order.id===o.id);
+    if(!confirm('Order '+o.orderNo+' ('+o.article+') close korbo?'+(shortOf(r)>0?'\n\nEkhono '+fmt(shortOf(r))+' pcs short ache.':'')+'\n\nClose korle eta kothaw dekhabe na ar notun challan eta e boshbe na.'))return;
+    const n=clone(o);n.closed=true;n.closedAt=Date.now();Store.put('orders',[n]).then(()=>toast('Order closed.'));},
+  closeship(){
+    const v=getView(),open=v.rows.filter(r=>!r.order.closed);if(!open.length)return toast('Close korar moto order nai.');
+    const g={};open.forEach(r=>{(g[r.order.exFactory||'-']=g[r.order.exFactory||'-']||[]).push(r);});
+    let h='<h2>Shipment close</h2><p class="hint">Je shipment (Ex-Factory date) ship hoye geche, tar order gulo close koro. Close korle oi order gulo kothaw dekhabe na ar notun challan oi gulote boshbe na.</p><div class="scroll"><table><thead><tr><th></th><th>Ex-Factory</th><th class="n">Order</th><th>Received</th><th>Partial</th><th>Not Received</th><th class="n">Total short</th></tr></thead><tbody>';
+    Object.keys(g).sort().forEach(d=>{const rs=g[d];const c=st=>rs.filter(r=>r.status===st).length;
+      h+='<tr><td><input type="checkbox" data-shipd="'+esc(d)+'"></td><td>'+dmy(d)+'</td><td class="n">'+rs.length+'</td><td>'+c('Received')+'</td><td>'+c('Partial')+'</td><td>'+c('Not Received')+'</td><td class="n">'+shortHTML(rs.reduce((t,r)=>t+shortOf(r),0))+'</td></tr>';});
+    h+='</tbody></table></div><div class="row" style="margin-top:14px"><button class="btn" id="shipGo">Close koro</button><button class="btn sec" id="shipNo">Cancel</button></div>';
+    modal(h);$('#shipNo').onclick=closeModal;
+    $('#shipGo').onclick=async()=>{
+      const ds=$$('#modal [data-shipd]').filter(x=>x.checked).map(x=>x.dataset.shipd);if(!ds.length)return toast('Kon shipment close korbe bachai koro.');
+      const list=open.filter(r=>ds.includes(r.order.exFactory||'-'));
+      const short=list.reduce((t,r)=>t+shortOf(r),0);
+      if(!confirm(list.length+' ta order close hobe.'+(short?'\nEkhono mot '+fmt(short)+' pcs short ache.':'')+'\nThik ache?'))return;
+      const now=Date.now();await Store.put('orders',list.map(r=>Object.assign(clone(r.order),{closed:true,closedAt:now})));
+      closeModal();toast(list.length+' ta order closed.');};
+  },
+  async reopen(t){const o=S.orders.find(x=>x.id===t.dataset.id);const n=clone(o);n.closed=false;n.closedAt=null;await Store.put('orders',[n]);toast('Order open hoyeche.');},
+  async reopenship(t){const d=t.dataset.d;const list=S.orders.filter(o=>o.closed&&(o.exFactory||'-')===d).map(o=>Object.assign(clone(o),{closed:false,closedAt:null}));await Store.put('orders',list);toast(list.length+' ta order open hoyeche.');},
   async itemauto(t){const m=clone(S.itemOverride);delete m[t.dataset.article];await Store.setItemOverride(m);},
   async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
   async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
