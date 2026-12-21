@@ -490,11 +490,11 @@ pre{padding:10px;overflow:auto}
     ws.getColumn(TOT).width = 9; ws.getColumn(REM).width = 48;
     const statusFill = { Received: 'FFC6EFCE', Partial: 'FFFFEB9C', 'Not Received': 'FFFFC7CE' };
     let r = 2;
-    view.rows.forEach(v => {
+    view.rows.forEach((v, idx) => {
       const o = v.order, top = r;
       const fillRow = (row, argb) => { for (let c = 1; c <= REM; c++) ws.getCell(row, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } }; };
       // Order Qty row
-      ws.getCell(r, 1).value = v.sn; ws.getCell(r, 2).value = v.status; ws.getCell(r, 3).value = o.article; ws.getCell(r, 4).value = o.orderNo;
+      ws.getCell(r, 1).value = opts.renumber ? idx + 1 : v.sn; ws.getCell(r, 2).value = v.status; ws.getCell(r, 3).value = o.article; ws.getCell(r, 4).value = o.orderNo;
       ws.getCell(r, 5).value = o.shoeQty; ws.getCell(r, 6).value = o.exFactory ? new Date(o.exFactory + 'T00:00:00Z') : null; ws.getCell(r, 6).numFmt = 'dd-mmm-yyyy';
       ws.getCell(r, 7).value = 'Order Qty';
       SIZES.forEach((s, i) => { if (o.sizes[s]) ws.getCell(r, SC0 + i).value = o.sizes[s]; });
@@ -607,7 +607,8 @@ const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const 
  
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
-const S={orders:[],entries:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+function loadPeriod(){try{const p=JSON.parse(localStorage.getItem('ost_period')||'null');if(p&&p.mode)return p;}catch(e){}return {mode:'recent2',from:'',to:''};}
+const S={period:loadPeriod(),orders:[],entries:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
   up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
@@ -665,8 +666,24 @@ function onData(d){S.orders=d.orders;S.entries=d.entries;S.articleItems=d.articl
 let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
 function dl(buf,name){const b=new Blob([buf],{type:'application/octet-stream'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},600);}
 function readXlsx(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{try{res(XLSX.read(new Uint8Array(r.result),{type:'array'}));}catch(e){rej(e);}};r.onerror=()=>rej(new Error('File porte pari nai'));r.readAsArrayBuffer(file);});}
+const PERIODS=[['recent1','Ei mash'],['recent2','Last 2 mash'],['recent3','Last 3 mash'],['recent6','Last 6 mash'],['custom','Custom range'],['all','Shob']];
+function periodCutoff(){const m=/^recent(\d+)$/.exec(S.period.mode);if(!m)return null;const n=+m[1],d=new Date(),c=new Date(d.getFullYear(),d.getMonth()-(n-1),1);return c.getFullYear()+'-'+String(c.getMonth()+1).padStart(2,'0')+'-01';}
+function inPeriod(o){
+  const P=S.period;if(P.mode==='all'||!o.exFactory)return true;
+  if(P.mode==='custom')return (!P.from||o.exFactory>=P.from)&&(!P.to||o.exFactory<=P.to);
+  return o.exFactory>=periodCutoff();
+}
+function visibleRows(v){
+  const q=S.q.trim().toLowerCase();
+  return v.rows.filter(r=>inPeriod(r.order)).filter(r=>{
+    if(S.fStatus&&r.status!==S.fStatus)return false;
+    if(S.fArticle&&r.order.article!==S.fArticle)return false;
+    if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
+    return true;});
+}
 function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride);}
 const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
+function savePeriod(){try{localStorage.setItem('ost_period',JSON.stringify(S.period));}catch(e){}}
 function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
 function closeModal(){const m=$('#modal');if(m)m.remove();}
 const bal=(a)=>sum(a.ph)-sum(a.ch);
@@ -698,16 +715,14 @@ function loginHTML(){return '<div class="card login"><h2>Sign in</h2><p class="h
 /* ---------------- STATUS ---------------- */
 function statusHTML(){
   const v=getView();
-  const cnt={all:v.rows.length,Received:0,Partial:0,'Not Received':0};v.rows.forEach(r=>cnt[r.status]++);
-  const arts=[...new Set(S.orders.map(o=>o.article))].sort();
-  const q=S.q.trim().toLowerCase();
-  const rows=v.rows.filter(r=>{
-    if(S.fStatus&&r.status!==S.fStatus)return false;
-    if(S.fArticle&&r.order.article!==S.fArticle)return false;
-    if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
-    return true;});
+  const inP=v.rows.filter(r=>inPeriod(r.order)),hid=v.rows.filter(r=>!inPeriod(r.order));
+  const cnt={all:inP.length,Received:0,Partial:0,'Not Received':0};inP.forEach(r=>cnt[r.status]++);
+  const arts=[...new Set(inP.map(r=>r.order.article))].sort();
+  if(S.fArticle&&!arts.includes(S.fArticle))S.fArticle='';
+  const rows=visibleRows(v);
   let h='<div class="chips">'+[['','All',cnt.all],['Received','Received',cnt.Received],['Partial','Partial',cnt.Partial],['Not Received','Not Received',cnt['Not Received']]].map(([k,l,n])=>'<div class="chip '+(S.fStatus===k?'on':'')+'" data-act="fstatus" data-v="'+k+'"><b>'+n+'</b>'+l+'</div>').join('')+'</div>';
-  h+='<div class="card"><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn" data-act="export">Download Excel</button></div>';
+  h+='<div class="card"><div class="row" style="margin-bottom:10px"><label>Period (Ex-Factory): <select id="fper">'+PERIODS.map(([k,l])=>'<option value="'+k+'" '+(S.period.mode===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+(S.period.mode==='custom'?'<input type="date" id="fperFrom" value="'+esc(S.period.from)+'"> <span>theke</span> <input type="date" id="fperTo" value="'+esc(S.period.to)+'">':'')+'</div><div class="row" style="margin-bottom:10px"><input id="q" placeholder="Search article / order no / challan no" value="'+esc(S.q)+'" style="min-width:260px"><select id="fart"><option value="">All articles</option>'+arts.map(a=>'<option '+(S.fArticle===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select><span class="sp" style="flex:1"></span><button class="btn" data-act="export">Download Excel ('+rows.length+' order)</button></div>'
+    +(hid.length?'<div class="note" style="margin:0 0 10px">'+hid.length+' ta order hide kora ('+(S.period.mode==='custom'?'range er baire':'Ex-Factory '+dmy(periodCutoff())+' er age')+').'+(()=>{const pend=hid.filter(r=>r.status!=='Received').length;return pend?' <b>Er moddhe '+pend+' ta Not Received / Partial.</b>':'';})()+' <a href="#" data-act="showall">Shob dekhao</a></div>':'');
   if(!S.orders.length)return h+'<div class="note">Ekhono kono order nai. "Add Orders" tab e giye ager Status file import koro ba template diye notun order add koro.</div></div>';
   h+='<div class="scroll"><table><thead><tr><th>S/N</th><th>Status</th><th>Article</th><th>Order No</th><th class="n">Shoe Qty</th><th>Ex-Factory</th><th class="n">IMEVA Challan</th><th class="n">IMEVA Physical</th><th class="n">IMEVA Bal</th><th class="n">IMEVA Short</th><th class="n">Rubber Challan</th><th class="n">Rubber Physical</th><th class="n">Rubber Bal</th><th class="n">Rubber Short</th></tr></thead><tbody>';
   rows.forEach(r=>{
@@ -886,6 +901,9 @@ document.addEventListener('change',async e=>{
     if(t.id==='upFrom'){S.up.from=t.value;return;}
     if(t.id==='upTo'){S.up.to=t.value;return;}
     if(t.id==='fart'){S.fArticle=t.value;return render();}
+    if(t.id==='fper'){S.period.mode=t.value;savePeriod();return render();}
+    if(t.id==='fperFrom'){S.period.from=t.value;savePeriod();return render();}
+    if(t.id==='fperTo'){S.period.to=t.value;savePeriod();return render();}
     const act=t.dataset&&t.dataset.act;if(!act)return;
     if(act==='override'){const o=S.orders.find(x=>x.id===t.dataset.id);o.statusOverride=t.value||null;await Store.put('orders',[o]);}
     else if(act==='adec'){S.add.plan[+t.dataset.i].decision=t.value||null;}
@@ -936,7 +954,13 @@ function doParse(){
 const actions={
   fstatus(t){S.fStatus=t.dataset.v;render();},
   toggle(t){const id=t.dataset.id;S.open.has(id)?S.open.delete(id):S.open.add(id);render();},
-  async export(){const v=getView();if(!v.rows.length)return toast('Export korar moto order nai');const wb=await Core.buildExport(ExcelJS,v,S.entries,{});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
+  showall(t,e){e.preventDefault();S.period.mode='all';savePeriod();render();},
+  async export(){
+    const v=getView(),rows=visibleRows(v);if(!rows.length)return toast('Ei filter e kono order nai, Excel e kichu jabe na.');
+    const arts=new Set(rows.map(r=>r.order.article));
+    const sub={rows:rows,extra:v.extra.filter(x=>x.articles.some(a=>arts.has(a)))};
+    const ent=S.entries.filter(e=>e.articles.some(a=>arts.has(a)));
+    const wb=await Core.buildExport(ExcelJS,sub,ent,{renumber:true});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
   async tpl(){const wb=await Core.buildTemplate(ExcelJS);dl(await wb.xlsx.writeBuffer(),'Outsole_New_Orders_Template.xlsx');},
   canceladd(){S.add={fileName:'',plan:null,errors:[]};render();},
   cancelimp(){S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};render();},
