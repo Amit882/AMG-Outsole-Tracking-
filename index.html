@@ -71,7 +71,7 @@ pre{padding:10px;overflow:auto}
 </head>
 <body>
 <header>
-  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v22-Dec-d</span></h1>
+  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v24-Dec-a</span></h1>
   <span class="badge" id="mode"></span>
   <span class="sp"></span>
   <span id="who" class="badge hide"></span>
@@ -438,6 +438,68 @@ pre{padding:10px;overflow:auto}
     return { byOrder: res, extra: Object.values(extra) };
   }
  
+  /* ---------- confirmed allocations (replaces automatic FIFO) ----------
+     alloc = { id, entryId, orderId, item, ch:{size:q}, ph:{size:q}, createdAt }
+     Nothing reaches an order until a challan line is confirmed against it. What is not
+     confirmed stays on the challan as "leftover" (pending). */
+  function fromAllocs(orders, entries, allocs) {
+    const res = {}, orderIds = new Set(orders.map(o => o.id));
+    orders.forEach(o => { res[o.id] = {}; ITEMS.forEach(it => { res[o.id][it] = { ch: {}, ph: {}, refs: [], parts: [], adj: { ch: {}, ph: {} } }; }); });
+    const byEntry = {}; entries.forEach(e => { byEntry[e.id] = e; });
+    const used = {}; // entryId -> {ch,ph}
+    (allocs || []).forEach(a => {
+      const e = byEntry[a.entryId]; if (!e || !orderIds.has(a.orderId) || e.item !== a.item) return;
+      const slot = res[a.orderId][a.item];
+      let pt = slot.parts.find(x => x.eid === e.id);
+      if (!pt) { pt = { eid: e.id, challanNo: e.challanNo, adate: e.adate, po: e.po, ch: {}, ph: {} }; slot.parts.push(pt); }
+      const u = used[e.id] = used[e.id] || { ch: {}, ph: {} };
+      ['ch', 'ph'].forEach(k => Object.keys(a[k] || {}).forEach(s => {
+        const q = a[k][s] || 0; if (!q) return;
+        slot[k][s] = (slot[k][s] || 0) + q; pt[k][s] = (pt[k][s] || 0) + q; u[k][s] = (u[k][s] || 0) + q;
+      }));
+      if (!slot.refs.includes(e.challanNo)) slot.refs.push(e.challanNo);
+    });
+    const leftovers = entries.map(e => {
+      const u = used[e.id] || { ch: {}, ph: {} }, ch = {}, ph = {};
+      SIZES.forEach(s => {
+        const c = ((e.inv || {})[s] || 0) - (u.ch[s] || 0), p = ((e.good || {})[s] || 0) - (u.ph[s] || 0);
+        if (c) ch[s] = c; if (p) ph[s] = p;
+      });
+      return { entry: e, ch, ph, left: sumMap(ph), leftCh: sumMap(ch), total: sumMap(e.good || {}), totalCh: sumMap(e.inv || {}), used: sumMap(u.ph || {}) };
+    });
+    return { byOrder: res, leftovers };
+  }
+  /* what is still open on an order (size wise) for an item, after confirmed allocations */
+  function orderBalance(order, item, byOrder) {
+    const a = byOrder[order.id][item], ch = {}, ph = {};
+    SIZES.forEach(s => { const n = order.sizes[s] || 0; ch[s] = Math.max(0, n - (a.ch[s] || 0)); ph[s] = Math.max(0, n - (a.ph[s] || 0)); });
+    return { ch, ph };
+  }
+  /* proposal for one challan line: PO challan -> orders whose Order No is in the PO list (Ex-Factory first);
+     challan without PO -> every open order of the article by Ex-Factory (FIFO). Only fills the open balance. */
+  function suggest(orders, entries, allocs, entry) {
+    const { byOrder, leftovers } = fromAllocs(orders, entries, allocs);
+    const lo = leftovers.find(l => l.entry.id === entry.id); if (!lo) return [];
+    const pos = poTokens(entry.po);
+    let cand = fifoSort(orders).filter(o => entry.articles.includes(o.article) && !o.closed);
+    if (pos.length) cand = cand.filter(o => pos.includes(o.orderNo));
+    const L = { ch: Object.assign({}, lo.ch), ph: Object.assign({}, lo.ph) }, out = [];
+    cand.forEach(o => {
+      const bal = orderBalance(o, entry.item, byOrder), ch = {}, ph = {};
+      ['ch', 'ph'].forEach(k => SIZES.forEach(s => {
+        const t = Math.min(bal[k][s] || 0, L[k][s] || 0); if (t > 0) { (k === 'ch' ? ch : ph)[s] = t; L[k][s] -= t; }
+      }));
+      if (sumMap(ch) || sumMap(ph)) out.push({ orderId: o.id, ch, ph });
+    });
+    return out;
+  }
+  /* open orders of the article for the manual form: PO-listed first, then Ex-Factory */
+  function candidateOrders(orders, entry) {
+    const pos = poTokens(entry.po);
+    const c = fifoSort(orders).filter(o => entry.articles.includes(o.article) && !o.closed);
+    return c.filter(o => pos.includes(o.orderNo)).concat(c.filter(o => !pos.includes(o.orderNo)));
+  }
+ 
   /* items that matter for an article: sheets seen + items that actually have entries */
   function applicableItems(article, articleItems, entries) {
     const set = new Set((articleItems && articleItems[article]) || []);
@@ -502,11 +564,13 @@ pre{padding:10px;overflow:auto}
     return a.item + ' ' + kind + ': ' + nm(a.from) + (a.from.t === 'none' ? '' : ' size ' + a.from.size) + ' -> ' + nm(a.to) + (a.to.t === 'none' ? '' : ' size ' + a.to.size) + ', ' + a.qty + ' pcs' + (a.note ? ' | ' + a.note : '');
   }
  
-  function buildView(orders, allEntries, articleItems, override, adjs) {
+  function buildView(orders, allEntries, articleItems, override, adjs, allocs) {
     override = override || {};
     // entries of an item that is switched off for the article are ignored (they stay saved)
     const entries = allEntries.filter(e => e.articles.some(a => enabledItems(a, articleItems, allEntries, override).includes(e.item)));
-    const { byOrder, extra } = allocate(orders, entries);
+    const live = entries.filter(e => e.active !== false);
+    const { byOrder, leftovers } = fromAllocs(orders, live, allocs);
+    const extra = [];
     applyAdjustments(byOrder, extra, adjs);
     const rows = orders.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)).map((o, i) => {
       const items = enabledItems(o.article, articleItems, allEntries, override);
@@ -514,7 +578,7 @@ pre{padding:10px;overflow:auto}
       const status = computeStatus(o, al, items);
       return { order: o, sn: i + 1, alloc: al, items, manual: !!(override[o.article] && override[o.article].length), adjs: (adjs || []).filter(a => (a.from && a.from.id === o.id) || (a.to && a.to.id === o.id)), status, autoStatus: computeStatus(Object.assign({}, o, { statusOverride: null }), al, items) };
     });
-    return { rows, extra };
+    return { rows, extra, leftovers };
   }
  
   /* ---------- 5) Excel export (same layout as the old sheet) ---------- */
@@ -584,18 +648,18 @@ pre{padding:10px;overflow:auto}
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REM } };
     ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
  
-    // Extra sheet
-    const ex = wb.addWorksheet('Extra (no order)');
-    ex.addRow(['Item', 'Article', 'Type'].concat(SIZES).concat(['Total']));
+    // Leftover sheet: challan quantity that is not confirmed against any order yet
+    const ex = wb.addWorksheet('Leftover (not allocated)');
+    ex.addRow(['Item', 'Article', 'Challan No', 'A.Date', 'PO-NO', 'Type'].concat(SIZES).concat(['Total']));
     ex.getRow(1).font = { bold: true };
-    view.extra.forEach(x => {
+    (view.leftovers || []).filter(l => l.left || l.leftCh).forEach(l => {
       [['ch', 'Challan Qty'], ['ph', 'Physical Qty']].forEach(([k, lab]) => {
-        ex.addRow([x.item, x.articles.join(' + '), lab].concat(SIZES.map(s => x[k][s] || null)).concat([sumMap(x[k])]));
+        ex.addRow([l.entry.item, l.entry.articles.join(' + '), l.entry.challanNo, l.entry.adate, poTokens(l.entry.po).join(', '), lab].concat(SIZES.map(s => l[k][s] || null)).concat([sumMap(l[k])]));
       });
     });
     ex.addRow([]);
-    ex.addRow(['Note: ei qty gulo kono order e boshe nai, karon oi article er shob order er Order Qty puron hoye geche.']);
-    ex.getColumn(1).width = 10; ex.getColumn(2).width = 16; ex.getColumn(3).width = 14;
+    ex.addRow(['Note: ei qty gulo kono order e confirm kora hoy nai (Pending / Leftover).']);
+    ex.getColumn(1).width = 10; ex.getColumn(2).width = 16; ex.getColumn(3).width = 18; ex.getColumn(4).width = 12; ex.getColumn(5).width = 20; ex.getColumn(6).width = 14;
  
     // Challan log
     const lg = wb.addWorksheet('Challan Log');
@@ -619,7 +683,7 @@ pre{padding:10px;overflow:auto}
   return {
     SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
     parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
-    parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fifoSort,
+    parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fromAllocs, orderBalance, suggest, candidateOrders, fifoSort,
     applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens, describeAdj
   };
 });
@@ -658,7 +722,7 @@ const monthRange=()=>{const d=new Date(),y=d.getFullYear(),m=d.getMonth();const 
 /* ---------------- state ---------------- */
 const [mFrom,mTo]=monthRange();
 function loadPeriod(){try{const p=JSON.parse(localStorage.getItem('ost_period')||'null');if(p&&p.mode)return p;}catch(e){}return {mode:'recent2',from:'',to:''};}
-const S={ship:{date:'',article:'',item:'all',metric:'ph'},period:loadPeriod(),orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
+const S={al:{f:'open',q:'',article:'',item:''},ship:{date:'',article:'',item:'all',metric:'ph'},period:loadPeriod(),orders:[],entries:[],adjs:[],allocs:[],articleItems:{},itemOverride:{},tab:'status',q:'',fStatus:'',fArticle:'',open:new Set(),logQ:'',
   up:{fileName:'',wb:null,from:mFrom,to:mTo,parsed:null,sheetOn:{},includeNew:{},choice:{},err:''},
   add:{fileName:'',plan:null,errors:[]},
   imp:{fileName:'',parsed:null,mode:'add',keepOld:true,err:''},
@@ -671,7 +735,7 @@ const Local={
   mode:'local',mem:null,
   read(){try{const t=localStorage.getItem('ost_v1');return t?JSON.parse(t):(this.mem||{});}catch(e){return this.mem||{};}},
   write(d){this.mem=d;try{localStorage.setItem('ost_v1',JSON.stringify(d));}catch(e){}},
-  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],adjs:d.adj||[],articleItems:d.articleItems||{},itemOverride:d.itemOverride||{}});},
+  emit(){const d=this.read();this.cb({orders:d.orders||[],entries:d.entries||[],adjs:d.adj||[],allocs:d.alloc||[],articleItems:d.articleItems||{},itemOverride:d.itemOverride||{}});},
   async init(cb){this.cb=cb;this.emit();},
   async put(col,items){const d=this.read();d[col]=d[col]||[];items.forEach(it=>{const i=d[col].findIndex(x=>x.id===it.id);if(i>=0)d[col][i]=clone(it);else d[col].push(clone(it));});this.write(d);this.emit();},
   async del(col,ids){const d=this.read();d[col]=(d[col]||[]).filter(x=>!ids.includes(x.id));this.write(d);this.emit();},
@@ -688,7 +752,7 @@ const FB={
     bootMsg('Firebase connect hochche...');
     firebase.initializeApp(cfg);this.auth=firebase.auth();this.db=firebase.firestore();
     try{this.db.settings({experimentalAutoDetectLongPolling:true,merge:true});}catch(e){}
-    this.cb=cb;this.d={orders:[],entries:[],adjs:[],articleItems:{},itemOverride:{}};
+    this.cb=cb;this.d={orders:[],entries:[],adjs:[],allocs:[],articleItems:{},itemOverride:{}};
     return new Promise((resolve,reject)=>{
       const wd=setTimeout(()=>reject(new Error('Login status ashe nai (internet ba API key somossa)')),15000);
       this.auth.onAuthStateChanged(u=>{clearTimeout(wd);
@@ -700,10 +764,11 @@ const FB={
   },
   listen(){
     const db=this.db,self=this,u=[];
-    self.got=0;const push=()=>{if(self.got!==3)return;self.cb({orders:self.d.orders,entries:self.d.entries,adjs:self.d.adjs,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
+    self.got=0;const push=()=>{if(self.got!==3)return;self.cb({orders:self.d.orders,entries:self.d.entries,adjs:self.d.adjs,allocs:self.d.allocs,articleItems:self.d.articleItems,itemOverride:self.d.itemOverride});};
     const fail=e=>{S.loadErr=e.code+': '+e.message;if(!S.loaded)bootMsg('Data porte parchi na: '+S.loadErr);else toast('Read error: '+e.message,8000);};
     u.push(db.collection('ost_orders').onSnapshot(s=>{self.d.orders=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=1;push();},fail));
     u.push(db.collection('ost_entries').onSnapshot(s=>{self.d.entries=s.docs.map(x=>Object.assign({id:x.id},x.data()));self.got|=2;push();},fail));
+    u.push(db.collection('ost_alloc').onSnapshot(s=>{self.d.allocs=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Allocation read error: '+e.message,6000)));
     u.push(db.collection('ost_adj').onSnapshot(s=>{self.d.adjs=s.docs.map(x=>Object.assign({id:x.id},x.data()));push();},e=>toast('Adjustment read error: '+e.message,6000)));
     u.push(db.collection('ost_meta').doc('articleItems').onSnapshot(s=>{self.d.articleItems=(s.exists&&s.data().map)||{};push();}));
     u.push(db.collection('ost_meta').doc('itemOverride').onSnapshot(s=>{self.d.itemOverride=(s.exists&&s.data().map)||{};push();}));
@@ -717,7 +782,7 @@ const FB={
   async setItemOverride(m){await this.db.collection('ost_meta').doc('itemOverride').set({map:m});}
 };
 let Store=Local;
-function onData(d){S.orders=d.orders;S.entries=d.entries;S.adjs=d.adjs||[];S.articleItems=d.articleItems;S.itemOverride=d.itemOverride||{};S.loaded=true;render();}
+function onData(d){S.orders=d.orders;S.entries=d.entries;S.adjs=d.adjs||[];S.allocs=d.allocs||[];S.articleItems=d.articleItems;S.itemOverride=d.itemOverride||{};S.loaded=true;render();}
  
 /* ---------------- helpers ---------------- */
 let toastT;function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',ms||3500);}
@@ -738,7 +803,7 @@ function visibleRows(v){
     if(q){const hay=[r.order.article,r.order.orderNo,r.alloc.IMEVA.refs.join(' '),r.alloc.Rubber.refs.join(' ')].join(' ').toLowerCase();if(!hay.includes(q))return false;}
     return true;});
 }
-function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride,S.adjs);}
+function getView(){return Core.buildView(S.orders,S.entries,S.articleItems,S.itemOverride,S.adjs,S.allocs);}
 const nextSeq=()=>S.orders.reduce((m,o)=>Math.max(m,o.seq||0),0)+1;
 function savePeriod(){try{localStorage.setItem('ost_period',JSON.stringify(S.period));}catch(e){}}
 function modal(html){closeModal();const m=document.createElement('div');m.className='modal';m.id='modal';m.innerHTML='<div class="box">'+html+'</div>';m.addEventListener('mousedown',e=>{if(e.target===m)closeModal();});document.body.appendChild(m);return m;}
@@ -748,12 +813,12 @@ const shortHTML=n=>n>0?'<span class="short">'+fmt(n)+'</span>':'0';
 const balHTML=n=>n===0?'0':'<span class="'+(n<0?'neg':'pos')+'">'+(n>0?'+':'')+fmt(n)+'</span>';
  
 /* ---------------- shell ---------------- */
-const TABS=[['status','Status'],['ship','Shipment'],['recv','Update Receipts'],['add','Add Orders'],['closed','Closed'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
+const TABS=[['status','Status'],['ship','Shipment'],['recv','Update Receipts'],['alloc','Allocate'],['add','Add Orders'],['closed','Closed'],['cmp','Compare'],['log','Challan Log'],['set','Settings']];
 function renderShell(){
   $('#mode').textContent=Store.mode==='firebase'?'Firebase: connected':'Local mode (data ei browser e)';
   const w=$('#who'),so=$('#signout');
   if(S.user){w.textContent=S.user.email;w.classList.remove('hide');so.classList.remove('hide');}else{w.classList.add('hide');so.classList.add('hide');}
-  $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+(k==='closed'&&S.orders.some(o=>o.closed)?' ('+S.orders.filter(o=>o.closed).length+')':'')+'</button>').join('');
+  $('#nav').innerHTML=TABS.map(([k,l])=>'<button data-tab="'+k+'" class="'+(S.tab===k?'on':'')+'">'+l+(k==='closed'&&S.orders.some(o=>o.closed)?' ('+S.orders.filter(o=>o.closed).length+')':'')+(k==='alloc'?pendLabel():'')+'</button>').join('');
 }
 function render(){
   try{renderInner();}catch(err){console.error(err);showFatal('Render error: '+(err&&(err.name+': '+err.message))+'\n'+(err&&err.stack||''));}
@@ -767,7 +832,7 @@ function renderInner(){
   if(!S.loaded){m.innerHTML='<div class="card">Loading...<div id="bootmsg" class="muted" style="margin-top:8px">'+esc(S.bootMsg||'')+'</div><div id="bootbtn"></div></div>';if(S.bootErr)bootFail();return;}
   if(S.authNeeded&&S.tab!=='set'){m.innerHTML=loginHTML();return;}
   const keep=document.activeElement&&document.activeElement.id==='q'?document.activeElement.selectionStart:null;
-  m.innerHTML=({status:statusHTML,ship:shipHTML,recv:recvHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
+  m.innerHTML=({status:statusHTML,ship:shipHTML,recv:recvHTML,alloc:allocHTML,add:addHTML,closed:closedHTML,cmp:cmpHTML,log:logHTML,set:setHTML}[S.tab]||statusHTML)();
   if(keep!=null){const q=$('#q');if(q){q.focus();q.setSelectionRange(keep,keep);}}
   const lq=document.activeElement;
 }
@@ -797,20 +862,10 @@ function statusHTML(){
     if(open)h+='<tr><td colspan="14" class="detail">'+detailHTML(r)+'</td></tr>';
   }catch(err){console.error(err);h+='<tr><td colspan="14" style="color:#b3261e">Order '+esc(r.order&&r.order.orderNo)+' dekhate error: '+esc(err.name+': '+err.message)+'</td></tr>';}});
   h+='</tbody></table></div>';
-  const visArts=new Set(inP.map(r=>r.order.article));const extraV=v.extra.filter(x=>x.articles.some(a=>visArts.has(a)));
-  try{ if(extraV.length){
-    const SZ=Core.SIZES;
-    h+='<div class="note w" style="margin-top:12px"><b>Extra (kono order e boshe nai):</b> '+extraV.map(x=>esc(x.item+' '+x.articles.join('+'))+': challan '+fmt(sum(x.ch))+' / physical '+fmt(sum(x.ph))).join(' &nbsp;|&nbsp; ')+'. Karon oi size e oi article er kono order er Order Qty baki nai (order size wise hishab hoy, tai ek size e beshi ashle onno size er short puron hoy na).'
-      +'<details style="margin-top:8px"><summary style="cursor:pointer"><b>Size wise details dekho</b></summary><div class="scroll"><table style="margin-top:8px"><thead><tr><th>Item / Article</th><th></th>'+SZ.map(z=>'<th class="n">'+z+'</th>').join('')+'<th class="n">Total</th></tr></thead><tbody>'
-      +extraV.map(x=>{
-        const rs=v.rows.filter(r=>x.articles.includes(r.order.article)&&!r.order.closed);
-        const need=z=>rs.reduce((t,r)=>t+Math.max(0,(r.order.sizes[z]||0)-((r.alloc[x.item].ph[z])||0)),0);
-        const cell=(f)=>SZ.map(z=>{const q=f(z);return '<td class="n">'+(q?fmt(q):'')+'</td>';}).join('');
-        const nm='<td rowspan="2">'+esc(x.item+' '+x.articles.join('+'))+'</td>';
-        return '<tr>'+nm+'<td>Extra (physical)</td>'+cell(z=>x.ph[z]||0)+'<td class="n">'+fmt(sum(x.ph))+'</td></tr><tr><td>Order e ekhono short</td>'+cell(need)+'<td class="n">'+fmt(SZ.reduce((t,z)=>t+need(z),0))+'</td></tr>';
-      }).join('')
-      +'</tbody></table></div><div class="muted" style="margin-top:6px">Ek-i size e Extra ar Short ek shathe thakar kotha na (thakle bug, tahole oi size e order e boshto). Extra Excel er "Extra (no order)" sheet e-o ache.</div></details></div>';
-  } }catch(err){console.error(err);h+='<div class="note w" style="margin-top:12px;color:#b3261e">Extra details dekhate error: '+esc(err.name+': '+err.message)+'</div>';}
+  const visArts=new Set(inP.map(r=>r.order.article));
+  const pend=(v.leftovers||[]).filter(l=>(l.left>0||l.leftCh>0)&&l.entry.articles.some(a=>visArts.has(a)));
+  if(pend.length){const po=pend.filter(l=>Core.poTokens(l.entry.po).length).length;
+    h+='<div class="note w" style="margin-top:12px"><b>Pending challan:</b> '+pend.length+' ta challan e qty ekhono order e confirm kora hoyni (PO soho '+po+', PO chara '+(pend.length-po)+'), mot Received qty '+fmt(pend.reduce((t,l)=>t+l.left,0))+'. Confirm korle tobei Status e ashbe. <a href="#" data-act="gotoalloc">Allocate tab e jao</a></div>';}
   return h+'</div>';
 }
 function adjCell(x,k,s){const ad=x.adj&&x.adj[k][s];return '<td'+(ad?' class="adjc" title="Manual adj '+(ad>0?'+':'')+ad+'"':'')+'>'+fmt(x[k][s])+'</td>';}
@@ -877,11 +932,11 @@ function relevantInfo(){
   return {rel,noOrder,multi,off};
 }
 function poNote(l){
-  const t=Core.poTokens(l.po);if(!t.length)return '';
+  const t=Core.poTokens(l.po);if(!t.length)return '<span class="tag">PO chara</span>';
   const ords=S.orders.filter(o=>l.articles.includes(o.article)).map(o=>o.orderNo);
   const hit=t.filter(x=>ords.includes(x));
-  return hit.length?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO → '+esc(hit.join(', '))+(t.length>hit.length?' (baki '+(t.length-hit.length)+' ta onno PO, baki ta article FIFO)':'')+'</span>'
-                   :'<span class="tag">PO-NO mile nai: '+esc(t.join(', '))+' (article wise FIFO)</span>';
+  return hit.length?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO match: '+esc(hit.join(', '))+(t.length>hit.length?' (baki '+(t.length-hit.length)+' ta PO system e nai)':'')+'</span>'
+                   :'<span class="tag">PO system e nai: '+esc(t.join(', '))+'</span>';
 }
 function selectedLines(){
   const info=relevantInfo();if(!info)return [];
@@ -921,6 +976,89 @@ function recvHTML(){
   const canSave=rec.fresh.length||rec.conflicts.length||rec.poUpdates.length;
   h+='<div class="row" style="margin-top:12px"><button class="btn" data-act="dosave" '+(canSave?'':'disabled')+'>Save korbo</button><button class="btn sec" data-act="cancelup">Cancel</button></div></div>';
   return h;
+}
+ 
+/* ---------------- ALLOCATE (pending challan -> confirm to orders) ---------------- */
+function pendLabel(){try{if(!S.loaded)return '';const n=getView().leftovers.filter(l=>l.left>0||l.leftCh>0).length;return n?' ('+n+')':'';}catch(e){return '';}}
+async function dropAllocs(pred){const ids=S.allocs.filter(pred).map(a=>a.id);if(ids.length)await Store.del('alloc',ids);}
+function allocState(l){const used=l.used>0||l.leftCh<l.totalCh;return (l.left>0||l.leftCh>0)?(used?'Partly':'Pending'):'Done';}
+function allocHTML(){
+  const v=getView(),cf=S.al,q=cf.q.trim().toLowerCase();
+  let list=v.leftovers.slice();
+  const arts=[...new Set(list.flatMap(l=>l.entry.articles))].sort();
+  list=list.filter(l=>{const st=allocState(l);return cf.f==='all'||(cf.f==='open'?st!=='Done':st==='Done');})
+    .filter(l=>!cf.article||l.entry.articles.includes(cf.article)).filter(l=>!cf.item||l.entry.item===cf.item)
+    .filter(l=>!q||[l.entry.challanNo,l.entry.sheet,l.entry.articles.join(' '),l.entry.po].join(' ').toLowerCase().includes(q))
+    .sort((a,b)=>String(a.entry.adate).localeCompare(String(b.entry.adate))||String(a.entry.challanNo).localeCompare(String(b.entry.challanNo)));
+  const withPO=list.filter(l=>Core.poTokens(l.entry.po).length),noPO=list.filter(l=>!Core.poTokens(l.entry.po).length);
+  const orderNos=a=>new Set(S.orders.filter(o=>a.includes(o.article)).map(o=>o.orderNo));
+  const row=l=>{const e=l.entry,st=allocState(l),toks=Core.poTokens(e.po),on=orderNos(e.articles);
+    const al={};S.allocs.filter(a=>a.entryId===e.id).forEach(a=>{const o=S.orders.find(x=>x.id===a.orderId);if(!o)return;const k=a.orderId;al[k]=al[k]||{o,ph:0};al[k].ph+=sum(a.ph);});
+    const alH=Object.values(al).map(x=>esc(x.o.orderNo)+': <b>'+fmt(x.ph)+'</b> <a href="#" data-act="undoalloc" data-e="'+e.id+'" data-o="'+x.o.id+'" title="Ei allocation undo koro">[undo]</a>').join(' &nbsp;|&nbsp; ');
+    return '<tr><td>'+e.item+'</td><td>'+esc(e.articles.join('+'))+'</td><td>'+esc(e.challanNo)+'</td><td>'+dmy(e.adate)+'</td>'
+      +(toks.length?'<td>'+toks.map(t=>'<span class="tag" style="'+(on.has(t)?'background:var(--okbg);color:var(--ok)':'')+'">'+esc(t)+'</span>').join(' ')+'</td>':'')
+      +'<td class="n">'+fmt(l.totalCh)+'</td><td class="n">'+fmt(l.total)+'</td><td class="n">'+fmt(l.used)+'</td><td class="n"><b>'+(l.left>0?'<span class="short">'+fmt(l.left)+'</span>':'0')+'</b></td>'
+      +'<td><span class="st '+(st==='Done'?'s-Received':st==='Partly'?'s-Partial':'s-NotReceived')+'">'+st+'</span></td>'
+      +'<td>'+(st==='Done'?'':'<button class="btn sm" data-act="review" data-id="'+e.id+'">'+(toks.length?'Review / Confirm':'Allocate')+'</button>')+'</td></tr>'
+      +(alH?'<tr><td></td><td colspan="'+(toks.length?10:9)+'" class="muted">Confirm kora: '+alH+'</td></tr>':'');};
+  const head=(po)=>'<div class="scroll"><table><thead><tr><th>Item</th><th>Article</th><th>Challan</th><th>A.Date</th>'+(po?'<th>PO-NO</th>':'')+'<th class="n">Challan Qty</th><th class="n">Received</th><th class="n">Confirmed</th><th class="n">Leftover</th><th>State</th><th></th></tr></thead><tbody>';
+  let h='<div class="card"><h2>Allocate: challan confirm korar jaygay</h2><p class="hint">Upload kora challan gulo prothome ekhane Pending thake. Tumi Review kore Confirm korle tobei oi order e boshe ar Status e jay. Challan er baki qty Leftover e thake, pore onno order e (same article) allocate korte paro.</p>'
+   +'<div class="row" style="gap:12px;flex-wrap:wrap"><label>Dekhao <select id="alF"><option value="open" '+(cf.f==='open'?'selected':'')+'>Pending / Partly</option><option value="done" '+(cf.f==='done'?'selected':'')+'>Fully allocated</option><option value="all" '+(cf.f==='all'?'selected':'')+'>Shob</option></select></label>'
+   +'<label>Article <select id="alA"><option value="">Shob</option>'+arts.map(a=>'<option '+(cf.article===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select></label>'
+   +'<label>Item <select id="alI"><option value="">IMEVA + Rubber</option>'+ITEMS.map(i=>'<option '+(cf.item===i?'selected':'')+'>'+i+'</option>').join('')+'</select></label>'
+   +'<input id="alQ" placeholder="Search challan / PO / article" value="'+esc(cf.q)+'" style="min-width:220px"></div></div>';
+  h+='<div class="card"><h2>PO soho challan ('+withPO.length+')</h2>'+(withPO.length?head(true)+withPO.map(row).join('')+'</tbody></table></div>':'<div class="note">Kono challan nai.</div>')+'</div>';
+  h+='<div class="card"><h2>PO chara challan ('+noPO.length+')</h2>'+(noPO.length?head(false)+noPO.map(row).join('')+'</tbody></table></div>':'<div class="note">Kono challan nai.</div>')+'</div>';
+  return h;
+}
+function openReview(eid){
+  const v=getView(),lo=v.leftovers.find(l=>l.entry.id===eid);if(!lo)return toast('Challan paoa jayni (item off kora thakte pare).');
+  const e=lo.entry,live=S.entries.filter(x=>x.active!==false);
+  const cands=Core.candidateOrders(S.orders,e),pos=Core.poTokens(e.po);
+  const base=Core.fromAllocs(S.orders,live,S.allocs).byOrder;
+  const sug={};Core.suggest(S.orders,live,S.allocs,e).forEach(x=>{sug[x.orderId]=x;});
+  const sizes=SIZES.filter(z=>lo.ch[z]||lo.ph[z]);
+  const th='<tr><th class="l"></th>'+sizes.map(z=>'<th>'+z+'</th>').join('')+'<th>Total</th></tr>';
+  let h='<h2>'+(pos.length?'Review / Confirm':'Allocate')+': '+esc(e.item)+' | '+esc(e.articles.join('+'))+' | Challan '+esc(e.challanNo)+' | '+dmy(e.adate)+'</h2>'
+   +'<p class="hint">PO-NO: '+(pos.length?esc(pos.join(', ')):'nai (PO chara)')+'. Niche system suggestion pre-fill kora ache. Thik thakle Confirm, na hole qty bodlao ba onno order e dao. Ja allocate korbe na, sheta challan er Leftover e thakbe.</p>'
+   +'<div class="scroll"><table class="grid" id="alSum">'+th+'<tr class="h"><td class="l">Challan Leftover</td>'+sizes.map(z=>'<td>'+fmt(lo.ch[z])+'</td>').join('')+'<td>'+fmt(lo.leftCh)+'</td></tr><tr class="h"><td class="l">Received Leftover</td>'+sizes.map(z=>'<td>'+fmt(lo.ph[z])+'</td>').join('')+'<td>'+fmt(lo.left)+'</td></tr>'
+   +'<tr><td class="l"><b>Confirm er por baki (Challan)</b></td>'+sizes.map(z=>'<td data-rc="'+z+'"></td>').join('')+'<td data-rct></td></tr><tr><td class="l"><b>Confirm er por baki (Received)</b></td>'+sizes.map(z=>'<td data-rp="'+z+'"></td>').join('')+'<td data-rpt></td></tr></table></div>';
+  if(!cands.length)h+='<div class="note w" style="margin-top:10px">Ei article er kono open order nai.</div>';
+  cands.forEach(o=>{
+    const bal=Core.orderBalance(o,e.item,base),isPO=pos.includes(o.orderNo),sg=sug[o.id]||{ch:{},ph:{}};
+    h+='<div style="margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:8px 10px"><b>Order '+esc(o.orderNo)+'</b> | Ex-Factory '+dmy(o.exFactory)+' '+(isPO?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO match</span>':(pos.length?'<span class="tag">PO te nai (manual)</span>':''))
+     +'<div class="scroll"><table class="grid">'+th
+     +'<tr class="h"><td class="l">Order Qty</td>'+sizes.map(z=>'<td>'+fmt(o.sizes[z])+'</td>').join('')+'<td>'+fmt(sum(o.sizes))+'</td></tr>'
+     +'<tr><td class="l">Open balance (Received)</td>'+sizes.map(z=>'<td data-bp="'+o.id+'|'+z+'">'+fmt(bal.ph[z])+'</td>').join('')+'<td>'+fmt(sum(bal.ph))+'</td></tr>'
+     +'<tr><td class="l"><b>Received allocate</b></td>'+sizes.map(z=>'<td><input class="alIn" data-k="ph" data-o="'+o.id+'" data-s="'+z+'" type="number" min="0" value="'+(sg.ph[z]||'')+'" style="width:58px"></td>').join('')+'<td data-ot="ph|'+o.id+'"></td></tr>'
+     +'<tr><td class="l"><b>Challan Qty allocate</b></td>'+sizes.map(z=>'<td><input class="alIn" data-k="ch" data-o="'+o.id+'" data-s="'+z+'" type="number" min="0" value="'+(sg.ch[z]||'')+'" style="width:58px"></td>').join('')+'<td data-ot="ch|'+o.id+'"></td></tr></table></div></div>';
+  });
+  h+='<div id="alWarn" class="note w" style="margin-top:10px;display:none"></div><div class="row" style="margin-top:14px"><button class="btn" id="alGo">Confirm</button><button class="btn sec" id="alSug">Suggestion abar bosao</button><button class="btn sec" id="alClr">Shob khali koro</button><button class="btn sec" id="alNo">Cancel</button></div>';
+  modal(h);
+  const ins=()=>$$('#modal .alIn');
+  const calc=()=>{
+    const tot={ch:{},ph:{}},per={};let any=false,over=false;
+    ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;any=true;tot[i.dataset.k][i.dataset.s]=(tot[i.dataset.k][i.dataset.s]||0)+q;const pk=i.dataset.k+'|'+i.dataset.o;per[pk]=(per[pk]||0)+q;});
+    let neg=false;
+    sizes.forEach(z=>{const rc=(lo.ch[z]||0)-(tot.ch[z]||0),rp=(lo.ph[z]||0)-(tot.ph[z]||0);
+      const c=$('#modal [data-rc="'+z+'"]'),p=$('#modal [data-rp="'+z+'"]');
+      c.textContent=fmt(rc)||'0';p.textContent=fmt(rp)||'0';c.style.color=rc<0?'#b3261e':'';p.style.color=rp<0?'#b3261e':'';if(rc<0||rp<0)neg=true;});
+    $('#modal [data-rct]').textContent=fmt(lo.leftCh-sum(tot.ch))||'0';$('#modal [data-rpt]').textContent=fmt(lo.left-sum(tot.ph))||'0';
+    $$('#modal [data-ot]').forEach(c=>{c.textContent=fmt(per[c.dataset.ot])||'';});
+    const ov=[];ins().forEach(i=>{const q=+i.value||0;if(!q)return;const o=S.orders.find(x=>x.id===i.dataset.o);const b=(Core.orderBalance(o,e.item,base)[i.dataset.k][i.dataset.s])||0;if(q>b)ov.push(o.orderNo+' size '+i.dataset.s);});
+    const w=$('#alWarn');const msgs=[];if(neg)msgs.push('Challan e je qty baki ache tar beshi allocate kora hoyeche (lal size).');if(ov.length)msgs.push('Order er open balance er beshi dewa hocche: '+ov.slice(0,6).join(', ')+(ov.length>6?' ...':''));
+    w.style.display=msgs.length?'block':'none';w.innerHTML=msgs.join('<br>');
+    $('#alGo').disabled=neg||!any;return {neg,any,ov};
+  };
+  const fill=()=>{ins().forEach(i=>{const x=sug[i.dataset.o];i.value=(x&&x[i.dataset.k][i.dataset.s])||'';});calc();};
+  $('#modal').addEventListener('input',calc);calc();
+  $('#alSug').onclick=fill;$('#alClr').onclick=()=>{ins().forEach(i=>{i.value='';});calc();};$('#alNo').onclick=closeModal;
+  $('#alGo').onclick=async()=>{
+    const r=calc();if(r.neg||!r.any)return;
+    if(r.ov.length&&!confirm('Kichu size e order er open balance er beshi dewa hocche. Tobuo confirm korbo?'))return;
+    const docs={};ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;const d=docs[i.dataset.o]=docs[i.dataset.o]||{id:uid(),entryId:e.id,orderId:i.dataset.o,item:e.item,ch:{},ph:{},createdAt:Date.now()};d[i.dataset.k][i.dataset.s]=q;});
+    await Store.put('alloc',Object.values(docs));closeModal();toast('Confirm hoyeche. Status e update hoyeche.');
+  };
 }
  
 /* ---------------- SHIPMENT (challan wise) ---------------- */
@@ -1000,8 +1138,8 @@ function openAdjust(orderId){
    +'<div class="row" style="gap:12px;flex-wrap:wrap"><label>Item <select id="adItem">'+items.map(i=>'<option>'+i+'</option>').join('')+'</select></label>'
    +'<label>Kon qty <select id="adKind"><option value="ph">Physical (Received)</option><option value="ch">Challan</option><option value="both">Duto-i</option></select></label></div>'
    +'<div class="row" style="gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">'
-   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kotha theke (From)</b></legend><select id="adFromT"><option value="n">Notun add (kothaw theke na)</option><option value="x">Extra (kono order e boshe nai)</option>'+ordOpt(orderId)+'</select> <label>Size <select id="adFromS">'+szOpt+'</select></label></fieldset>'
-   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kothay (To)</b></legend><select id="adToT"><option value="n">Remove (kothaw jabe na)</option><option value="x">Extra</option>'+ordOpt(other)+'</select> <label>Size <select id="adToS">'+szOpt+'</select></label></fieldset></div>'
+   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kotha theke (From)</b></legend><select id="adFromT"><option value="n">Notun add (kothaw theke na)</option>'+ordOpt(orderId)+'</select> <label>Size <select id="adFromS">'+szOpt+'</select></label></fieldset>'
+   +'<fieldset style="border:1px solid var(--line);padding:8px 12px"><legend><b>Kothay (To)</b></legend><select id="adToT"><option value="n">Remove (kothaw jabe na)</option>'+ordOpt(other)+'</select> <label>Size <select id="adToS">'+szOpt+'</select></label></fieldset></div>'
    +'<div class="row" style="gap:12px;margin-top:12px"><label>Qty <input id="adQty" type="number" min="1" style="width:100px"></label><label style="flex:1">Note <input id="adNote" style="width:100%" placeholder="keno (optional)"></label></div>'
    +'<div id="adPrev" class="note" style="margin-top:12px"></div>'
    +'<div class="row" style="margin-top:14px"><button class="btn" id="adGo">Save</button><button class="btn sec" id="adNo">Cancel</button></div>';
@@ -1111,6 +1249,9 @@ document.addEventListener('change',async e=>{
     if(t.id==='upFrom'){S.up.from=t.value;return;}
     if(t.id==='upTo'){S.up.to=t.value;return;}
     if(t.id==='fart'){S.fArticle=t.value;return render();}
+    if(t.id==='alF'){S.al.f=t.value;return render();}
+    if(t.id==='alA'){S.al.article=t.value;return render();}
+    if(t.id==='alI'){S.al.item=t.value;return render();}
     if(t.id==='shDate'){S.ship.date=t.value;return render();}
     if(t.id==='shArt'){S.ship.article=t.value;return render();}
     if(t.id==='shItem'){S.ship.item=t.value;return render();}
@@ -1137,6 +1278,7 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='q'){S.q=e.target.value;render();}
+  if(e.target.id==='alQ'){S.al.q=e.target.value;const p=e.target.selectionStart;render();const x=$('#alQ');if(x){x.focus();x.setSelectionRange(p,p);}}
   if(e.target.id==='lq'){S.logQ=e.target.value;const p=e.target.selectionStart;render();const x=$('#lq');if(x){x.focus();x.setSelectionRange(p,p);}}
 });
 $('#signout').addEventListener('click',()=>FB.auth&&FB.auth.signOut());
@@ -1172,9 +1314,9 @@ const actions={
   async export(){
     const v=getView(),rows=visibleRows(v);if(!rows.length)return toast('Ei filter e kono order nai, Excel e kichu jabe na.');
     const arts=new Set(rows.map(r=>r.order.article));
-    const sub={rows:rows,extra:v.extra.filter(x=>x.articles.some(a=>arts.has(a)))};
+    const sub={rows:rows,extra:[],leftovers:(v.leftovers||[]).filter(l=>l.entry.articles.some(a=>arts.has(a)))};
     const ent=S.entries.filter(e=>e.articles.some(a=>arts.has(a)));
-    const adjT=S.adjs.filter(a=>rows.some(r=>(a.from&&a.from.id===r.order.id)||(a.to&&a.to.id===r.order.id)||a.from.t==='extra'||a.to.t==='extra')).map(a=>[dmy(new Date(a.createdAt||0).toISOString().slice(0,10)),Core.describeAdj(a,S.orders)]);
+    const adjT=S.adjs.filter(a=>rows.some(r=>(a.from&&a.from.id===r.order.id)||(a.to&&a.to.id===r.order.id))).map(a=>[dmy(new Date(a.createdAt||0).toISOString().slice(0,10)),Core.describeAdj(a,S.orders)]);
     const wb=await Core.buildExport(ExcelJS,sub,ent,{renumber:true,adjustmentTexts:adjT});const buf=await wb.xlsx.writeBuffer();dl(buf,'Outsole_Status_'+todayISO()+'.xlsx');},
   async tpl(){const wb=await Core.buildTemplate(ExcelJS);dl(await wb.xlsx.writeBuffer(),'Outsole_New_Orders_Template.xlsx');},
   canceladd(){S.add={fileName:'',plan:null,errors:[]};render();},
@@ -1206,15 +1348,16 @@ const actions={
     if(rec.conflicts.some(c=>!U.choice[cKey(c)]))return toast('Conflict er proti ta line er jonno ki korbo bachai koro.',4000);
     const now=Date.now();let n=0;const toPut=[];const mk=(l,i)=>({id:uid(),key:Core.keyOf(l),item:l.item,articles:l.articles,sheet:l.sheet,challanNo:l.challanNo,adate:l.adate,rdate:l.rdate,inv:l.inv,good:l.good,ctn:l.ctn,po:l.po,remark:l.remark,row:l.row,addedAt:now+i,active:true});
     rec.fresh.forEach((l,i)=>{if(U.includeNew[l.sheet+'|'+l.challanNo+'|'+l.adate+'|'+Core.sigOf(l)]===false)return;toPut.push(mk(l,n++));});
-    let upd=0;
-    rec.conflicts.forEach((c,i)=>{const ch=U.choice[cKey(c)];if(ch==='add'){toPut.push(mk(c.line,n++));}else if(ch==='update'){const e=clone(c.existing);e.inv=c.line.inv;e.good=c.line.good;e.rdate=c.line.rdate;e.remark=c.line.remark;e.ctn=c.line.ctn;toPut.push(e);upd++;}});
+    let upd=0;const updIds=[];
+    rec.conflicts.forEach((c,i)=>{const ch=U.choice[cKey(c)];if(ch==='add'){toPut.push(mk(c.line,n++));}else if(ch==='update'){const e=clone(c.existing);e.inv=c.line.inv;e.good=c.line.good;e.rdate=c.line.rdate;e.remark=c.line.remark;e.ctn=c.line.ctn;toPut.push(e);upd++;updIds.push(e.id);}});
     const poUp=rec.poUpdates.filter(x=>!toPut.some(t=>t.id===x.existing.id)).map(x=>Object.assign(clone(x.existing),{po:x.po}));
     if(toPut.length||poUp.length)await Store.put('entries',toPut.concat(poUp));
+    if(updIds.length)await dropAllocs(a=>updIds.includes(a.entryId));
     // article -> item map (from every sheet in the file)
     const merged=clone(S.articleItems);for(const a in U.parsed.articleItems){merged[a]=[...new Set((merged[a]||[]).concat(U.parsed.articleItems[a]))];}
     await Store.setArticleItems(merged);
-    toast((toPut.length-upd)+' ta challan add, '+upd+' ta update hoyeche.');
-    U.parsed=null;U.wb=null;U.fileName='';S.tab='status';render();
+    toast((toPut.length-upd)+' ta challan add (Pending), '+upd+' ta update hoyeche'+(updIds.length?' (update kora challan er allocation muche abar Pending e gese)':'')+'. Ekhon Allocate tab e confirm koro.',7000);
+    U.parsed=null;U.wb=null;U.fileName='';S.tab='alloc';render();
   },
   edit(t){editOrder(t.dataset.id);},
   closeorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);const r=getView().rows.find(x=>x.order.id===o.id);
@@ -1239,13 +1382,16 @@ const actions={
   async reopen(t){const o=S.orders.find(x=>x.id===t.dataset.id);const n=clone(o);n.closed=false;n.closedAt=null;await Store.put('orders',[n]);toast('Order open hoyeche.');},
   async reopenship(t){const d=t.dataset.d;const list=S.orders.filter(o=>o.closed&&(o.exFactory||'-')===d).map(o=>Object.assign(clone(o),{closed:false,closedAt:null}));await Store.put('orders',list);toast(list.length+' ta order open hoyeche.');},
   async itemauto(t){const m=clone(S.itemOverride);delete m[t.dataset.article];await Store.setItemOverride(m);},
-  async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);},
+  async delorder(t){const o=S.orders.find(x=>x.id===t.dataset.id);if(!confirm('Order '+o.orderNo+' ('+o.article+') delete korbo?'))return;await Store.del('orders',[o.id]);await dropAllocs(a=>a.orderId===o.id);},
   adjust(t){openAdjust(t.dataset.id);},
+  review(t){openReview(t.dataset.id);},
+  async undoalloc(t,e){e&&e.preventDefault&&e.preventDefault();const en=S.entries.find(x=>x.id===t.dataset.e),o=S.orders.find(x=>x.id===t.dataset.o);if(!confirm('Challan '+(en&&en.challanNo)+' er Order '+(o&&o.orderNo)+' e confirm kora allocation undo korbo? Qty abar Pending/Leftover e jabe.'))return;await dropAllocs(a=>a.entryId===t.dataset.e&&a.orderId===t.dataset.o);toast('Undo hoyeche.');},
+  gotoalloc(t,e){e&&e.preventDefault&&e.preventDefault();S.tab='alloc';render();},
   async shipexport(){await shipExport();},
   async deladj(t,e){e&&e.preventDefault&&e.preventDefault();const a=S.adjs.find(x=>x.id===t.dataset.id);if(!a||!confirm('Ei adjustment delete korbo?\n'+Core.describeAdj(a,S.orders)))return;await Store.del('adj',[a.id]);toast('Adjustment delete hoyeche.');},
-  async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);},
-  async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await Store.setArticleItems({});toast('Muche feleche');},
-  async clearorders(){if(!confirm('Shob order muche jabe. Thik ache?'))return;await Store.del('orders',S.orders.map(e=>e.id));toast('Muche feleche');},
+  async delentry(t){const e=S.entries.find(x=>x.id===t.dataset.id);if(!confirm('Challan '+e.challanNo+' ('+e.sheet+') delete korbo?'))return;await Store.del('entries',[e.id]);await dropAllocs(a=>a.entryId===e.id);},
+  async clearentries(){if(!confirm('Shob challan entry muche jabe. Thik ache?'))return;await Store.del('entries',S.entries.map(e=>e.id));await dropAllocs(()=>true);await Store.setArticleItems({});toast('Muche feleche');},
+  async clearorders(){if(!confirm('Shob order muche jabe. Thik ache?'))return;await Store.del('orders',S.orders.map(e=>e.id));await dropAllocs(()=>true);toast('Muche feleche');},
   savefb(){
     const txt=$('#fbcfg').value;const cfg={};
     for(const m of txt.matchAll(/["']?(\w+)["']?\s*:\s*["']([^"']+)["']/g))cfg[m[1]]=m[2];
