@@ -71,7 +71,7 @@ pre{padding:10px;overflow:auto}
 </head>
 <body>
 <header>
-  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v24-Dec-a</span></h1>
+  <h1>Outsole Status Tracker <span style="font-size:11px;font-weight:400;opacity:.7">v24-Dec-b</span></h1>
   <span class="badge" id="mode"></span>
   <span class="sp"></span>
   <span id="who" class="badge hide"></span>
@@ -475,23 +475,59 @@ pre{padding:10px;overflow:auto}
     SIZES.forEach(s => { const n = order.sizes[s] || 0; ch[s] = Math.max(0, n - (a.ch[s] || 0)); ph[s] = Math.max(0, n - (a.ph[s] || 0)); });
     return { ch, ph };
   }
-  /* proposal for one challan line: PO challan -> orders whose Order No is in the PO list (Ex-Factory first);
-     challan without PO -> every open order of the article by Ex-Factory (FIFO). Only fills the open balance. */
-  function suggest(orders, entries, allocs, entry) {
+  /* Calculation always follows PHYSICAL (Received). Challan qty is information only: it is derived from the
+     physical piece (same ratio as on the challan; the last piece of a size takes whatever challan qty is left). */
+  function fillChallan(entry, lo, pieces) {
+    const remP = Object.assign({}, lo.ph), remC = Object.assign({}, lo.ch);
+    return pieces.map(pc => {
+      const ch = {};
+      SIZES.forEach(s => {
+        const p = (pc.ph || {})[s] || 0; if (!p) return;
+        const good = (entry.good || {})[s] || 0, inv = (entry.inv || {})[s] || 0;
+        let c = (remP[s] || 0) - p <= 0 ? (remC[s] || 0) : Math.min(remC[s] || 0, good ? Math.round(p * inv / good) : 0);
+        if (c < 0) c = 0;
+        if (c) ch[s] = c;
+        remP[s] = (remP[s] || 0) - p; remC[s] = (remC[s] || 0) - c;
+      });
+      return Object.assign({}, pc, { ch });
+    });
+  }
+  /* proposal for one challan line (physical only). opts.poOnly: only orders listed in the challan PO.
+     Default: PO-listed orders first, then every other open order of the article by Ex-Factory. */
+  function suggest(orders, entries, allocs, entry, opts) {
+    opts = opts || {};
     const { byOrder, leftovers } = fromAllocs(orders, entries, allocs);
     const lo = leftovers.find(l => l.entry.id === entry.id); if (!lo) return [];
     const pos = poTokens(entry.po);
-    let cand = fifoSort(orders).filter(o => entry.articles.includes(o.article) && !o.closed);
-    if (pos.length) cand = cand.filter(o => pos.includes(o.orderNo));
-    const L = { ch: Object.assign({}, lo.ch), ph: Object.assign({}, lo.ph) }, out = [];
+    let cand = candidateOrders(orders, entry);
+    if (opts.poOnly) cand = cand.filter(o => pos.includes(o.orderNo));
+    if (opts.skipOrders) cand = cand.filter(o => !opts.skipOrders.includes(o.id));
+    const L = Object.assign({}, lo.ph), out = [];
     cand.forEach(o => {
-      const bal = orderBalance(o, entry.item, byOrder), ch = {}, ph = {};
-      ['ch', 'ph'].forEach(k => SIZES.forEach(s => {
-        const t = Math.min(bal[k][s] || 0, L[k][s] || 0); if (t > 0) { (k === 'ch' ? ch : ph)[s] = t; L[k][s] -= t; }
-      }));
-      if (sumMap(ch) || sumMap(ph)) out.push({ orderId: o.id, ch, ph });
+      const bal = orderBalance(o, entry.item, byOrder).ph, ph = {};
+      SIZES.forEach(s => { const t = Math.min(bal[s] || 0, L[s] || 0); if (t > 0) { ph[s] = t; L[s] -= t; } });
+      if (sumMap(ph)) out.push({ orderId: o.id, ph });
     });
-    return out;
+    return fillChallan(entry, lo, out);
+  }
+  /* auto confirmation: challan PO == order no -> allocate straight away (physical balance only).
+     entry.autoOrders remembers which orders were already handled, so an undo is never re-applied. */
+  function autoPlan(orders, entries, allocs) {
+    const docs = [], upd = {}, cur = (allocs || []).slice();
+    entries.filter(e => e.active !== false && poTokens(e.po).length)
+      .sort((a, b) => String(a.adate).localeCompare(String(b.adate)) || (a.addedAt || 0) - (b.addedAt || 0))
+      .forEach(e => {
+        const pos = poTokens(e.po), done = (e.autoOrders || []).slice();
+        const todo = candidateOrders(orders, e).filter(o => pos.includes(o.orderNo) && !done.includes(o.id));
+        todo.forEach(o => {
+          const all = entries.filter(x => x.active !== false);
+          const pcs = suggest(orders, all, cur, e, { poOnly: true }).filter(x => x.orderId === o.id);
+          pcs.forEach(pc => { const d = { id: 'au' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36), entryId: e.id, orderId: o.id, item: e.item, ch: pc.ch, ph: pc.ph, auto: true, createdAt: Date.now() }; docs.push(d); cur.push(d); });
+          done.push(o.id);
+        });
+        if (todo.length) upd[e.id] = done;
+      });
+    return { docs, upd };
   }
   /* open orders of the article for the manual form: PO-listed first, then Ex-Factory */
   function candidateOrders(orders, entry) {
@@ -684,7 +720,7 @@ pre{padding:10px;overflow:auto}
     SIZES, ITEMS, sizeKey, sumMap, parseDate, classifySheet,
     parseStatusWorkbook, parseTemplateWorkbook, buildTemplate, planNewOrders,
     parseReceiveWorkbook, reconcile, sigOf, keyOf, allocate, fromAllocs, orderBalance, suggest, candidateOrders, fifoSort,
-    applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens, describeAdj
+    applicableItems, enabledItems, computeStatus, buildView, buildExport, poTokens, describeAdj, fillChallan, autoPlan
   };
 });
  
@@ -863,7 +899,7 @@ function statusHTML(){
   }catch(err){console.error(err);h+='<tr><td colspan="14" style="color:#b3261e">Order '+esc(r.order&&r.order.orderNo)+' dekhate error: '+esc(err.name+': '+err.message)+'</td></tr>';}});
   h+='</tbody></table></div>';
   const visArts=new Set(inP.map(r=>r.order.article));
-  const pend=(v.leftovers||[]).filter(l=>(l.left>0||l.leftCh>0)&&l.entry.articles.some(a=>visArts.has(a)));
+  const pend=(v.leftovers||[]).filter(l=>l.left>0&&l.entry.articles.some(a=>visArts.has(a)));
   if(pend.length){const po=pend.filter(l=>Core.poTokens(l.entry.po).length).length;
     h+='<div class="note w" style="margin-top:12px"><b>Pending challan:</b> '+pend.length+' ta challan e qty ekhono order e confirm kora hoyni (PO soho '+po+', PO chara '+(pend.length-po)+'), mot Received qty '+fmt(pend.reduce((t,l)=>t+l.left,0))+'. Confirm korle tobei Status e ashbe. <a href="#" data-act="gotoalloc">Allocate tab e jao</a></div>';}
   return h+'</div>';
@@ -979,9 +1015,9 @@ function recvHTML(){
 }
  
 /* ---------------- ALLOCATE (pending challan -> confirm to orders) ---------------- */
-function pendLabel(){try{if(!S.loaded)return '';const n=getView().leftovers.filter(l=>l.left>0||l.leftCh>0).length;return n?' ('+n+')':'';}catch(e){return '';}}
+function pendLabel(){try{if(!S.loaded)return '';const n=getView().leftovers.filter(l=>l.left>0).length;return n?' ('+n+')':'';}catch(e){return '';}}
 async function dropAllocs(pred){const ids=S.allocs.filter(pred).map(a=>a.id);if(ids.length)await Store.del('alloc',ids);}
-function allocState(l){const used=l.used>0||l.leftCh<l.totalCh;return (l.left>0||l.leftCh>0)?(used?'Partly':'Pending'):'Done';}
+function allocState(l){return l.left>0?(l.used>0?'Partly':'Pending'):'Done';}
 function allocHTML(){
   const v=getView(),cf=S.al,q=cf.q.trim().toLowerCase();
   let list=v.leftovers.slice();
@@ -993,16 +1029,16 @@ function allocHTML(){
   const withPO=list.filter(l=>Core.poTokens(l.entry.po).length),noPO=list.filter(l=>!Core.poTokens(l.entry.po).length);
   const orderNos=a=>new Set(S.orders.filter(o=>a.includes(o.article)).map(o=>o.orderNo));
   const row=l=>{const e=l.entry,st=allocState(l),toks=Core.poTokens(e.po),on=orderNos(e.articles);
-    const al={};S.allocs.filter(a=>a.entryId===e.id).forEach(a=>{const o=S.orders.find(x=>x.id===a.orderId);if(!o)return;const k=a.orderId;al[k]=al[k]||{o,ph:0};al[k].ph+=sum(a.ph);});
-    const alH=Object.values(al).map(x=>esc(x.o.orderNo)+': <b>'+fmt(x.ph)+'</b> <a href="#" data-act="undoalloc" data-e="'+e.id+'" data-o="'+x.o.id+'" title="Ei allocation undo koro">[undo]</a>').join(' &nbsp;|&nbsp; ');
+    const al={};S.allocs.filter(a=>a.entryId===e.id).forEach(a=>{const o=S.orders.find(x=>x.id===a.orderId);if(!o)return;const k=a.orderId;al[k]=al[k]||{o,ph:0,auto:false};al[k].ph+=sum(a.ph);if(a.auto)al[k].auto=true;});
+    const alH=Object.values(al).map(x=>esc(x.o.orderNo)+': <b>'+fmt(x.ph)+'</b>'+(x.auto?' <span class="tag" style="background:var(--okbg);color:var(--ok)">auto</span>':'')+' <a href="#" data-act="undoalloc" data-e="'+e.id+'" data-o="'+x.o.id+'" title="Ei allocation undo koro">[undo]</a>').join(' &nbsp;|&nbsp; ');
     return '<tr><td>'+e.item+'</td><td>'+esc(e.articles.join('+'))+'</td><td>'+esc(e.challanNo)+'</td><td>'+dmy(e.adate)+'</td>'
       +(toks.length?'<td>'+toks.map(t=>'<span class="tag" style="'+(on.has(t)?'background:var(--okbg);color:var(--ok)':'')+'">'+esc(t)+'</span>').join(' ')+'</td>':'')
       +'<td class="n">'+fmt(l.totalCh)+'</td><td class="n">'+fmt(l.total)+'</td><td class="n">'+fmt(l.used)+'</td><td class="n"><b>'+(l.left>0?'<span class="short">'+fmt(l.left)+'</span>':'0')+'</b></td>'
       +'<td><span class="st '+(st==='Done'?'s-Received':st==='Partly'?'s-Partial':'s-NotReceived')+'">'+st+'</span></td>'
       +'<td>'+(st==='Done'?'':'<button class="btn sm" data-act="review" data-id="'+e.id+'">'+(toks.length?'Review / Confirm':'Allocate')+'</button>')+'</td></tr>'
       +(alH?'<tr><td></td><td colspan="'+(toks.length?10:9)+'" class="muted">Confirm kora: '+alH+'</td></tr>':'');};
-  const head=(po)=>'<div class="scroll"><table><thead><tr><th>Item</th><th>Article</th><th>Challan</th><th>A.Date</th>'+(po?'<th>PO-NO</th>':'')+'<th class="n">Challan Qty</th><th class="n">Received</th><th class="n">Confirmed</th><th class="n">Leftover</th><th>State</th><th></th></tr></thead><tbody>';
-  let h='<div class="card"><h2>Allocate: challan confirm korar jaygay</h2><p class="hint">Upload kora challan gulo prothome ekhane Pending thake. Tumi Review kore Confirm korle tobei oi order e boshe ar Status e jay. Challan er baki qty Leftover e thake, pore onno order e (same article) allocate korte paro.</p>'
+  const head=(po)=>'<div class="scroll"><table><thead><tr><th>Item</th><th>Article</th><th>Challan</th><th>A.Date</th>'+(po?'<th>PO-NO</th>':'')+'<th class="n">Challan (info)</th><th class="n">Received</th><th class="n">Allocated</th><th class="n">Leftover</th><th>State</th><th></th></tr></thead><tbody>';
+  let h='<div class="card"><h2>Allocate: challan confirm korar jaygay</h2><p class="hint">Hishab shob Physical (Received) qty diye hoy, challan qty shudhu dekhar jonno. Challan er PO ar Order No mille nijei order e boshe jay (Auto). Baki qty Leftover e Pending thake, tumi Review kore Confirm korle tobei onno order e (same article) boshe ar Status e jay.</p>'
    +'<div class="row" style="gap:12px;flex-wrap:wrap"><label>Dekhao <select id="alF"><option value="open" '+(cf.f==='open'?'selected':'')+'>Pending / Partly</option><option value="done" '+(cf.f==='done'?'selected':'')+'>Fully allocated</option><option value="all" '+(cf.f==='all'?'selected':'')+'>Shob</option></select></label>'
    +'<label>Article <select id="alA"><option value="">Shob</option>'+arts.map(a=>'<option '+(cf.article===a?'selected':'')+'>'+esc(a)+'</option>').join('')+'</select></label>'
    +'<label>Item <select id="alI"><option value="">IMEVA + Rubber</option>'+ITEMS.map(i=>'<option '+(cf.item===i?'selected':'')+'>'+i+'</option>').join('')+'</select></label>'
@@ -1017,48 +1053,59 @@ function openReview(eid){
   const cands=Core.candidateOrders(S.orders,e),pos=Core.poTokens(e.po);
   const base=Core.fromAllocs(S.orders,live,S.allocs).byOrder;
   const sug={};Core.suggest(S.orders,live,S.allocs,e).forEach(x=>{sug[x.orderId]=x;});
-  const sizes=SIZES.filter(z=>lo.ch[z]||lo.ph[z]);
+  const sizes=SIZES.filter(z=>lo.ph[z]);
   const th='<tr><th class="l"></th>'+sizes.map(z=>'<th>'+z+'</th>').join('')+'<th>Total</th></tr>';
   let h='<h2>'+(pos.length?'Review / Confirm':'Allocate')+': '+esc(e.item)+' | '+esc(e.articles.join('+'))+' | Challan '+esc(e.challanNo)+' | '+dmy(e.adate)+'</h2>'
-   +'<p class="hint">PO-NO: '+(pos.length?esc(pos.join(', ')):'nai (PO chara)')+'. Niche system suggestion pre-fill kora ache. Thik thakle Confirm, na hole qty bodlao ba onno order e dao. Ja allocate korbe na, sheta challan er Leftover e thakbe.</p>'
-   +'<div class="scroll"><table class="grid" id="alSum">'+th+'<tr class="h"><td class="l">Challan Leftover</td>'+sizes.map(z=>'<td>'+fmt(lo.ch[z])+'</td>').join('')+'<td>'+fmt(lo.leftCh)+'</td></tr><tr class="h"><td class="l">Received Leftover</td>'+sizes.map(z=>'<td>'+fmt(lo.ph[z])+'</td>').join('')+'<td>'+fmt(lo.left)+'</td></tr>'
-   +'<tr><td class="l"><b>Confirm er por baki (Challan)</b></td>'+sizes.map(z=>'<td data-rc="'+z+'"></td>').join('')+'<td data-rct></td></tr><tr><td class="l"><b>Confirm er por baki (Received)</b></td>'+sizes.map(z=>'<td data-rp="'+z+'"></td>').join('')+'<td data-rpt></td></tr></table></div>';
+   +'<p class="hint">PO-NO: '+(pos.length?esc(pos.join(', ')):'nai (PO chara)')+'. Hishab shudhu Physical (Received) qty diye. Niche suggestion pre-fill kora ache (PO order age, tarpor Ex-Factory onujayi order er open balance porjonto). Thik thakle Confirm, na hole qty bodlao ba onno order e dao. Ja allocate korbe na, sheta Leftover e thakbe.</p>'
+   +'<div class="scroll"><table class="grid" id="alSum">'+th+'<tr class="h"><td class="l">Received Leftover</td>'+sizes.map(z=>'<td>'+fmt(lo.ph[z])+'</td>').join('')+'<td>'+fmt(lo.left)+'</td></tr>'
+   +'<tr><td class="l"><b>Confirm er por baki</b></td>'+sizes.map(z=>'<td data-rp="'+z+'"></td>').join('')+'<td data-rpt></td></tr></table></div>';
   if(!cands.length)h+='<div class="note w" style="margin-top:10px">Ei article er kono open order nai.</div>';
   cands.forEach(o=>{
-    const bal=Core.orderBalance(o,e.item,base),isPO=pos.includes(o.orderNo),sg=sug[o.id]||{ch:{},ph:{}};
+    const bal=Core.orderBalance(o,e.item,base).ph,isPO=pos.includes(o.orderNo),sg=sug[o.id]||{ph:{}};
     h+='<div style="margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:8px 10px"><b>Order '+esc(o.orderNo)+'</b> | Ex-Factory '+dmy(o.exFactory)+' '+(isPO?'<span class="tag" style="background:var(--okbg);color:var(--ok)">PO match</span>':(pos.length?'<span class="tag">PO te nai (manual)</span>':''))
      +'<div class="scroll"><table class="grid">'+th
-     +'<tr class="h"><td class="l">Order Qty</td>'+sizes.map(z=>'<td>'+fmt(o.sizes[z])+'</td>').join('')+'<td>'+fmt(sum(o.sizes))+'</td></tr>'
-     +'<tr><td class="l">Open balance (Received)</td>'+sizes.map(z=>'<td data-bp="'+o.id+'|'+z+'">'+fmt(bal.ph[z])+'</td>').join('')+'<td>'+fmt(sum(bal.ph))+'</td></tr>'
-     +'<tr><td class="l"><b>Received allocate</b></td>'+sizes.map(z=>'<td><input class="alIn" data-k="ph" data-o="'+o.id+'" data-s="'+z+'" type="number" min="0" value="'+(sg.ph[z]||'')+'" style="width:58px"></td>').join('')+'<td data-ot="ph|'+o.id+'"></td></tr>'
-     +'<tr><td class="l"><b>Challan Qty allocate</b></td>'+sizes.map(z=>'<td><input class="alIn" data-k="ch" data-o="'+o.id+'" data-s="'+z+'" type="number" min="0" value="'+(sg.ch[z]||'')+'" style="width:58px"></td>').join('')+'<td data-ot="ch|'+o.id+'"></td></tr></table></div></div>';
+     +'<tr class="h"><td class="l">Order Qty</td>'+sizes.map(z=>'<td>'+fmt(o.sizes[z])+'</td>').join('')+'<td>'+fmt(sizes.reduce((t,z)=>t+(o.sizes[z]||0),0))+'</td></tr>'
+     +'<tr><td class="l">Open balance</td>'+sizes.map(z=>'<td>'+(bal[z]?fmt(bal[z]):'0')+'</td>').join('')+'<td>'+fmt(sizes.reduce((t,z)=>t+(bal[z]||0),0))+'</td></tr>'
+     +'<tr><td class="l"><b>Received allocate</b></td>'+sizes.map(z=>'<td><input class="alIn" data-o="'+o.id+'" data-s="'+z+'" type="number" min="0" value="'+(sg.ph[z]||'')+'" style="width:58px"></td>').join('')+'<td data-ot="'+o.id+'"></td></tr></table></div></div>';
   });
   h+='<div id="alWarn" class="note w" style="margin-top:10px;display:none"></div><div class="row" style="margin-top:14px"><button class="btn" id="alGo">Confirm</button><button class="btn sec" id="alSug">Suggestion abar bosao</button><button class="btn sec" id="alClr">Shob khali koro</button><button class="btn sec" id="alNo">Cancel</button></div>';
   modal(h);
   const ins=()=>$$('#modal .alIn');
   const calc=()=>{
-    const tot={ch:{},ph:{}},per={};let any=false,over=false;
-    ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;any=true;tot[i.dataset.k][i.dataset.s]=(tot[i.dataset.k][i.dataset.s]||0)+q;const pk=i.dataset.k+'|'+i.dataset.o;per[pk]=(per[pk]||0)+q;});
+    const tot={},per={};let any=false;
+    ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;any=true;tot[i.dataset.s]=(tot[i.dataset.s]||0)+q;per[i.dataset.o]=(per[i.dataset.o]||0)+q;});
     let neg=false;
-    sizes.forEach(z=>{const rc=(lo.ch[z]||0)-(tot.ch[z]||0),rp=(lo.ph[z]||0)-(tot.ph[z]||0);
-      const c=$('#modal [data-rc="'+z+'"]'),p=$('#modal [data-rp="'+z+'"]');
-      c.textContent=fmt(rc)||'0';p.textContent=fmt(rp)||'0';c.style.color=rc<0?'#b3261e':'';p.style.color=rp<0?'#b3261e':'';if(rc<0||rp<0)neg=true;});
-    $('#modal [data-rct]').textContent=fmt(lo.leftCh-sum(tot.ch))||'0';$('#modal [data-rpt]').textContent=fmt(lo.left-sum(tot.ph))||'0';
+    sizes.forEach(z=>{const rp=(lo.ph[z]||0)-(tot[z]||0);const p=$('#modal [data-rp="'+z+'"]');p.textContent=fmt(rp)||'0';p.style.color=rp<0?'#b3261e':'';if(rp<0)neg=true;});
+    $('#modal [data-rpt]').textContent=fmt(lo.left-sum(tot))||'0';
     $$('#modal [data-ot]').forEach(c=>{c.textContent=fmt(per[c.dataset.ot])||'';});
-    const ov=[];ins().forEach(i=>{const q=+i.value||0;if(!q)return;const o=S.orders.find(x=>x.id===i.dataset.o);const b=(Core.orderBalance(o,e.item,base)[i.dataset.k][i.dataset.s])||0;if(q>b)ov.push(o.orderNo+' size '+i.dataset.s);});
-    const w=$('#alWarn');const msgs=[];if(neg)msgs.push('Challan e je qty baki ache tar beshi allocate kora hoyeche (lal size).');if(ov.length)msgs.push('Order er open balance er beshi dewa hocche: '+ov.slice(0,6).join(', ')+(ov.length>6?' ...':''));
+    const ov=[];ins().forEach(i=>{const q=+i.value||0;if(!q)return;const o=S.orders.find(x=>x.id===i.dataset.o);const b=(Core.orderBalance(o,e.item,base).ph[i.dataset.s])||0;if(q>b)ov.push(o.orderNo+' size '+i.dataset.s);});
+    const w=$('#alWarn');const msgs=[];if(neg)msgs.push('Challan e je Received qty baki ache tar beshi allocate kora hoyeche (lal size).');if(ov.length)msgs.push('Order er open balance er beshi dewa hocche: '+ov.slice(0,6).join(', ')+(ov.length>6?' ...':''));
     w.style.display=msgs.length?'block':'none';w.innerHTML=msgs.join('<br>');
     $('#alGo').disabled=neg||!any;return {neg,any,ov};
   };
-  const fill=()=>{ins().forEach(i=>{const x=sug[i.dataset.o];i.value=(x&&x[i.dataset.k][i.dataset.s])||'';});calc();};
+  const fill=()=>{ins().forEach(i=>{const x=sug[i.dataset.o];i.value=(x&&x.ph[i.dataset.s])||'';});calc();};
   $('#modal').addEventListener('input',calc);calc();
   $('#alSug').onclick=fill;$('#alClr').onclick=()=>{ins().forEach(i=>{i.value='';});calc();};$('#alNo').onclick=closeModal;
   $('#alGo').onclick=async()=>{
     const r=calc();if(r.neg||!r.any)return;
     if(r.ov.length&&!confirm('Kichu size e order er open balance er beshi dewa hocche. Tobuo confirm korbo?'))return;
-    const docs={};ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;const d=docs[i.dataset.o]=docs[i.dataset.o]||{id:uid(),entryId:e.id,orderId:i.dataset.o,item:e.item,ch:{},ph:{},createdAt:Date.now()};d[i.dataset.k][i.dataset.s]=q;});
-    await Store.put('alloc',Object.values(docs));closeModal();toast('Confirm hoyeche. Status e update hoyeche.');
+    const pcs={};ins().forEach(i=>{const q=Math.max(0,Math.round(+i.value||0));if(!q)return;const d=pcs[i.dataset.o]=pcs[i.dataset.o]||{orderId:i.dataset.o,ph:{}};d.ph[i.dataset.s]=q;});
+    const withCh=Core.fillChallan(e,lo,Object.values(pcs));
+    const docs=withCh.map(x=>({id:uid(),entryId:e.id,orderId:x.orderId,item:e.item,ch:x.ch,ph:x.ph,createdAt:Date.now()}));
+    await Store.put('alloc',docs);closeModal();toast('Confirm hoyeche. Status e update hoyeche.');
   };
+}
+// PO == Order No -> allocate automatically (physical balance only); the rest stays pending for manual confirmation
+async function runAutoAlloc(newEntries,newOrders,opt){
+  opt=opt||{};
+  const byId=(a,b)=>{const m=new Map(a.map(x=>[x.id,x]));(b||[]).forEach(x=>m.set(x.id,x));return [...m.values()];};
+  const orders=opt.replaceOrders?(newOrders||[]):byId(S.orders,newOrders),entries=byId(S.entries,newEntries);
+  const allocs=opt.replaceOrders?[]:S.allocs.filter(a=>!(opt.dropEntries||[]).includes(a.entryId));
+  const plan=Core.autoPlan(orders,entries,allocs);
+  if(plan.docs.length)await Store.put('alloc',plan.docs);
+  const up=entries.filter(e=>plan.upd[e.id]).map(e=>Object.assign(clone(e),{autoOrders:plan.upd[e.id]}));
+  if(up.length)await Store.put('entries',up);
+  return plan.docs.length;
 }
  
 /* ---------------- SHIPMENT (challan wise) ---------------- */
@@ -1200,7 +1247,7 @@ function cmpHTML(){
     h+='<tr><td>'+r.sn+'</td><td>'+esc(r.order.article)+'</td><td>'+esc(r.order.orderNo)+'</td><td>'+it+'</td><td class="n">'+fmt(oc)+'</td><td class="n"'+d(oc,nc)+'>'+fmt(nc)+'</td><td class="n">'+fmt(op)+'</td><td class="n"'+d(op,np)+'>'+fmt(np)+'</td><td class="muted">'+esc(od.remarks)+'</td></tr>';});});
   return h+'</tbody></table></div></div>';
 }
- 
+
 /* ---------------- LOG ---------------- */
 function logHTML(){
   const q=S.logQ.trim().toLowerCase();
@@ -1213,7 +1260,7 @@ function logHTML(){
   h+=S.adjs.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(a=>'<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="muted">'+dmy(new Date(a.createdAt||0).toISOString().slice(0,10))+'</span> &nbsp;'+esc(Core.describeAdj(a,S.orders))+' <button class="btn red sm" data-act="deladj" data-id="'+a.id+'" style="margin-left:8px">Delete</button></div>').join('');
   return h+'</div>';
 }
- 
+
 /* ---------------- SETTINGS ---------------- */
 function setHTML(){
   const saved=localStorage.getItem('ost_fbcfg');
@@ -1221,7 +1268,7 @@ function setHTML(){
   +'<p>Firebase e connect korte Firebase console theke web app config copy kore ekhane paste koro (ba <code>index.html</code> er <code>FIREBASE_CONFIG</code> e boshao):</p><textarea id="fbcfg" rows="7" style="width:100%" placeholder=\'{ apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." }\'>'+esc(saved||'')+'</textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="savefb">Save ar reload</button>'+(saved?'<button class="btn sec" data-act="clearfb">Firebase disconnect</button>':'')+'</div></div>'
   +articleCardHTML()+'<div class="card"><h2>Data muchhe fela</h2><p class="hint">Sabdhan: Firebase mode e eta shobar jonno muche dey.</p><div class="row"><button class="btn red" data-act="clearentries">Shob challan entry muchbo</button><button class="btn red" data-act="clearorders">Shob order muchbo</button></div></div>';
 }
- 
+
 function articleCardHTML(){
   const arts=[...new Set(S.orders.map(o=>o.article))].sort();
   let h='<div class="card"><h2>Article wise item (IMEVA / Rubber)</h2><p class="hint">Kon article e Midsole (IMEVA) use hoy na, oita untick koro. Taile status, Short ar Excel e oi item ashbe na. Challan gulo Log e thakbe, abar tick korle phire ashbe.</p>';
@@ -1231,7 +1278,7 @@ function articleCardHTML(){
     h+='<tr><td>'+esc(a)+'</td>'+ITEMS.map(it=>'<td><input type="checkbox" data-act="itemtoggle" data-article="'+esc(a)+'" data-item="'+it+'" '+(on.includes(it)?'checked':'')+'></td>').join('')+'<td class="muted">'+(man?'manual':'sheet theke auto')+'</td><td>'+(man?'<button class="btn sec sm" data-act="itemauto" data-article="'+esc(a)+'">Auto</button>':'')+'</td></tr>';});
   return h+'</tbody></table></div></div>';
 }
- 
+
 /* ---------------- events ---------------- */
 document.addEventListener('click',async e=>{
   const nb=e.target.closest('#nav button');if(nb){S.tab=nb.dataset.tab;render();return;}
@@ -1282,7 +1329,7 @@ document.addEventListener('input',e=>{
   if(e.target.id==='lq'){S.logQ=e.target.value;const p=e.target.selectionStart;render();const x=$('#lq');if(x){x.focus();x.setSelectionRange(p,p);}}
 });
 $('#signout').addEventListener('click',()=>FB.auth&&FB.auth.signOut());
- 
+
 async function loadTemplate(file){
   S.add={fileName:file.name,plan:null,errors:[],err:''};
   try{const wb=await readXlsx(file);const r=Core.parseTemplateWorkbook(XLSX,wb);S.add.errors=r.errors;S.add.plan=Core.planNewOrders(r.rows,S.orders);}catch(e){S.add.err=e.message;}
@@ -1306,7 +1353,7 @@ function doParse(){
   U.parsed=Core.parseReceiveWorkbook(XLSX,U.wb,{from:U.from,to:U.to});
   U.choice={};U.sheetOn={};U.includeNew={};
 }
- 
+
 const actions={
   fstatus(t){S.fStatus=t.dataset.v;render();},
   toggle(t){const id=t.dataset.id;S.open.has(id)?S.open.delete(id):S.open.add(id);render();},
@@ -1332,15 +1379,18 @@ const actions={
       add.push({id:uid(),seq:seq++,article:p.row.article,orderNo:p.row.orderNo,shoeQty:p.row.shoeQty,exFactory:p.row.exFactory,sizes:p.row.sizes,statusOverride:null,old:null,createdAt:Date.now()});
     });
     await Store.put('orders',add.concat(upd));
-    toast(add.length+' ta notun order add, '+upd.length+' ta merge hoyeche.');S.add={fileName:'',plan:null,errors:[]};S.tab='status';render();
+    const na=await runAutoAlloc(null,add.concat(upd));
+    toast(add.length+' ta notun order add, '+upd.length+' ta merge hoyeche.'+(na?' '+na+' ta pending challan PO match kore auto allocate hoyeche.':''));S.add={fileName:'',plan:null,errors:[]};S.tab='status';render();
   },
   async doimport(){
     const I=S.imp;if(!I.parsed)return;
     if(I.mode==='replace'&&S.orders.length){if(!confirm('Ager '+S.orders.length+' ta order muche notun kore import hobe. Thik ache?'))return;await Store.del('orders',S.orders.map(o=>o.id));}
     let seq=I.mode==='replace'?1:nextSeq();
     const list=I.parsed.orders.map(o=>({id:uid(),seq:seq++,article:o.article,orderNo:o.orderNo,shoeQty:o.shoeQty||sum(o.sizes),exFactory:o.exFactory,sizes:o.sizes,statusOverride:null,old:I.keepOld?o.old:null,createdAt:Date.now()}));
+    if(I.mode==='replace')await dropAllocs(()=>true);
     await Store.put('orders',list);
-    toast(list.length+' ta order import hoyeche.');S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};S.tab='recv';render();
+    const na=await runAutoAlloc(null,list,{replaceOrders:I.mode==='replace'});
+    toast(list.length+' ta order import hoyeche.'+(na?' '+na+' ta challan PO match kore auto allocate hoyeche.':''));S.imp={fileName:'',parsed:null,mode:'add',keepOld:true,err:''};S.tab='recv';render();
   },
   async dosave(){
     const U=S.up,rec=U.rec;if(!rec)return;
@@ -1349,14 +1399,15 @@ const actions={
     const now=Date.now();let n=0;const toPut=[];const mk=(l,i)=>({id:uid(),key:Core.keyOf(l),item:l.item,articles:l.articles,sheet:l.sheet,challanNo:l.challanNo,adate:l.adate,rdate:l.rdate,inv:l.inv,good:l.good,ctn:l.ctn,po:l.po,remark:l.remark,row:l.row,addedAt:now+i,active:true});
     rec.fresh.forEach((l,i)=>{if(U.includeNew[l.sheet+'|'+l.challanNo+'|'+l.adate+'|'+Core.sigOf(l)]===false)return;toPut.push(mk(l,n++));});
     let upd=0;const updIds=[];
-    rec.conflicts.forEach((c,i)=>{const ch=U.choice[cKey(c)];if(ch==='add'){toPut.push(mk(c.line,n++));}else if(ch==='update'){const e=clone(c.existing);e.inv=c.line.inv;e.good=c.line.good;e.rdate=c.line.rdate;e.remark=c.line.remark;e.ctn=c.line.ctn;toPut.push(e);upd++;updIds.push(e.id);}});
+    rec.conflicts.forEach((c,i)=>{const ch=U.choice[cKey(c)];if(ch==='add'){toPut.push(mk(c.line,n++));}else if(ch==='update'){const e=clone(c.existing);e.inv=c.line.inv;e.good=c.line.good;e.rdate=c.line.rdate;e.remark=c.line.remark;e.ctn=c.line.ctn;e.autoOrders=[];toPut.push(e);upd++;updIds.push(e.id);}});
     const poUp=rec.poUpdates.filter(x=>!toPut.some(t=>t.id===x.existing.id)).map(x=>Object.assign(clone(x.existing),{po:x.po}));
     if(toPut.length||poUp.length)await Store.put('entries',toPut.concat(poUp));
     if(updIds.length)await dropAllocs(a=>updIds.includes(a.entryId));
+    const na=await runAutoAlloc(toPut.concat(poUp),null,{dropEntries:updIds});
     // article -> item map (from every sheet in the file)
     const merged=clone(S.articleItems);for(const a in U.parsed.articleItems){merged[a]=[...new Set((merged[a]||[]).concat(U.parsed.articleItems[a]))];}
     await Store.setArticleItems(merged);
-    toast((toPut.length-upd)+' ta challan add (Pending), '+upd+' ta update hoyeche'+(updIds.length?' (update kora challan er allocation muche abar Pending e gese)':'')+'. Ekhon Allocate tab e confirm koro.',7000);
+    toast((toPut.length-upd)+' ta challan add, '+upd+' ta update hoyeche. '+(na?na+' ta PO/Order No match kore auto allocate hoyeche. ':'')+'Baki Pending, Allocate tab e confirm koro.',8000);
     U.parsed=null;U.wb=null;U.fileName='';S.tab='alloc';render();
   },
   edit(t){editOrder(t.dataset.id);},
