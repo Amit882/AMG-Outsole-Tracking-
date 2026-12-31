@@ -1,0 +1,28 @@
+# Material Receipt Tracker (নতুন structure)
+
+## GitHub এ আপলোড
+Repo `AMG-Outsole-Tracking-` এর পুরনো `index.html` বদলে এই **৫টা ফাইল** একসাথে দাও (সব একই folder এ, আলাদা sub-folder নয়):
+`index.html`, `style.css`, `core.js`, `app.js`, `firebase-config.js`
+
+Firebase config `firebase-config.js` এ বসানো আছে, আর কিছু বদলাতে হবে না।
+
+## শুরু করার ক্রম (পুরনো ডেটা আগে মুছে নাও)
+1. **Settings → "Shob kichu muchbo"** (পুরনো order, challan সব মুছে যাবে)।
+2. **Orders** ট্যাব: template download করে order দাও। নতুন `Color` column আছে: যে article এ একাধিক color (যেমন 200112 Camel / Coyote) শুধু সেখানে color লেখো।
+3. **Baseline** ট্যাব: তোমার Baseline ফাইল (Receive Balance + WH Stock + Remarks এ cutoff challan) upload করে Save করো। নিচের "Check" টেবিলে দেখবে প্রতিটা shipment এর Opening received ঠিক আছে কিনা। Receive Balance, Order Qty এর বেশি হলে **লাল warning**।
+4. **Receipts Upload** ট্যাব: receive report দাও। "File check" টেবিলে দেখাবে প্রতিটা sheet এর cutoff challan কোথায় পাওয়া গেল, কয়টা skip হলো, কয়টা নতুন count হবে।
+5. PO == Order No হলে challan নিজে থেকেই order এ বসে। বাকিটা **Allocate** ট্যাবে Review করে Confirm করো।
+
+## হিসাবের নিয়ম
+- Receive Balance শুধু ওই একটা shipment (Ex-Factory) এর। Opening received = Shipment এর Order Qty − Receive Balance (size wise), order গুলো যে ক্রমে add হয়েছে সেই ক্রমে ভরে।
+- Remarks এ দেওয়া cutoff challan পর্যন্ত (ও তার আগের) challan হিসাবে আসে না; তার পরের challan count হয়। Challan no এর `-` / space / বড়-ছোট হাতের অক্ষর মিলানোর সময় ধরা হয় না।
+- Cutoff challan sheet এ না পাওয়া গেলে ধরে নেওয়া হয় file টা baseline এর চেয়ে পুরনো, তাই ওই sheet এর সব challan skip। দরকার হলে "tobuo count koro" tick দাও।
+- Baseline এ যে article এর যে item (Midsole / Outsole / Insocks / Insole) আছে শুধু সেটাই track হয়। Insocks / Insole এর baseline পরে দিলে তখন ওগুলো যোগ হবে (চাইলে tick দিয়ে আগেই count করা যায়)।
+- WH Stock = Baseline stock + cutoff এর পরের challan − যা order এ allocate হয়ে গেছে। Stock শুধু বাড়ে। কোনো shipment না থাকলে stock পড়ে থাকে, নতুন shipment আসলে Allocate থেকে দেওয়া যায়।
+- সব হিসাব **Physical (Total Received Good)** দিয়ে; Challan qty শুধু তথ্য।
+- Color আলাদা: একাধিক color এর article এ color মিলানো order ছাড়া কিছু বসে না।
+
+## ট্যাব
+Status | WH Stock & Coverage (কোন shipment এর জন্য stock আছে / কোন size short) | Shipment | Baseline | Receipts Upload | Allocate | Orders | Closed | Challan Log | Settings
+
+আগেরমতো: Shipment close, period filter, Manual adjust ("Notun add" দিয়ে আগে receive হয়ে যাওয়া qty হাতে যোগ করা যায়), Excel download।
